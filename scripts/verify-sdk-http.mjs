@@ -51,6 +51,12 @@ async function httpProbe(expectedPath) {
     ["conversions", "create", "/conversions", conversion],
     ["customers", "identify", "/customers/identify", { externalId: "buyer" }],
     [
+      "attributions",
+      "claim",
+      "/attributions/claim",
+      { attributionId: "atr_fixture_only_123456", customerId: "buyer" },
+    ],
+    [
       "refunds",
       "create",
       "/refunds",

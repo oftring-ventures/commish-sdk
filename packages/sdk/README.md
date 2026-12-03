@@ -536,6 +536,70 @@ conversion remains your stable external customer identity. Use actual event
 timestamps for new requests and persist them with the request for exact retries.
 All writes require `Idempotency-Key`. The SDK returns the HTTP `{ data }` envelope.
 
+## Purchases outside the browser
+
+When the buyer pays where the browser's referral cannot follow, such as an app
+store purchase or a checkout on another device, the referral travels with your
+customer account. These calls use an application-scoped secret key from your
+server. Commish trusts what your server reports, as for every sale that does not
+come through Stripe.
+
+```ts
+// The buyer verified an account on your site while holding a captured referral.
+await commish.attributions.claim(
+  { attributionId: "atr_REPLACE_WITH_CAPTURE_RECEIPT", customerId: "buyer-42" },
+  { idempotencyKey: "claim:atr_REPLACE_WITH_CAPTURE_RECEIPT:buyer-42" },
+);
+// Later, report each paid store transaction with only your customer ID.
+const purchase = await commish.conversions.create(
+  {
+    externalId: "store-original-transaction-1",
+    customerId: "buyer-42",
+    amount: 2500,
+    currency: "usd",
+    occurredAt: "2026-12-10T15:04:05Z",
+  },
+  { idempotencyKey: "sale:store-original-transaction-1" },
+);
+// A renewal continues the first sale and keeps its creator and terms.
+await commish.conversions.create(
+  {
+    externalId: "store-transaction-2",
+    customerId: "buyer-42",
+    amount: 2500,
+    currency: "usd",
+    occurredAt: "2027-01-10T15:04:05Z",
+    originConversionId: purchase.data.id,
+  },
+  { idempotencyKey: "sale:store-transaction-2" },
+);
+// The store reversed a refund you recorded with refunds.create.
+await commish.refunds.reverse(
+  "rfd_REPLACE_WITH_RECORDED_REFUND",
+  { occurredAt: "2027-01-12T09:00:00Z", reason: "Store reversed the refund" },
+  { idempotencyKey: "reverse:rfd_REPLACE_WITH_RECORDED_REFUND" },
+);
+// A web checkout on another device: the referral that would earn now, or null.
+const claim = await commish.attributions.lookupClaim({ customerId: "buyer-42" });
+void claim.data?.attributionId;
+```
+
+- `attributions.claim` answers `replayed: true` when the referral is already
+  claimed for this customer. A referral claimed by, or converted for, another
+  customer is a 409 `attribution_claimed`. A claim moves no money.
+- A sale without `attributionToken`, `couponCode` or `emailHash` earns for the
+  referral this customer claimed, under the offer's rules at the sale time.
+  `programId` is optional, except with `couponCode` or `emailHash`; send it to
+  count only that offer's referrals. When nothing is eligible, the sale is a
+  422 `no_eligible_referral` and nothing is recorded.
+- `originConversionId` names an earlier API sale of the same customer and cannot
+  be combined with `attributionToken`, `couponCode` or `emailHash`. An unknown
+  origin is a 404 `origin_conversion_not_found`.
+- `refunds.reverse` restores the commission a refund reversed and answers
+  `{ refundId, adjustment }`, the restored cents. Reversals are whole. A second
+  reversal is a 409 `refund_already_reversed`; refunds that came from Stripe
+  events are a 422 `refund_not_reversible`.
+
 ## Webhook verification and processing
 
 The envelope is `{ id, type, mode, createdAt, data }`. Payload subject fields are

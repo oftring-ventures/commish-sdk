@@ -1,9 +1,12 @@
 import {
+  type AttributionClaim,
+  type ClaimedAttribution,
   Commish,
   type ConversionCreateInput,
   type CustomerIdentifyInput,
   type PublicPayout,
   type PublicWebhookDelivery,
+  type RefundReversalReceipt,
 } from "@commish/sdk";
 
 const customer: CustomerIdentifyInput = { externalId: "buyer" };
@@ -75,5 +78,51 @@ async function read(commish: Commish) {
   }
   return version;
 }
-void read;
+// A sale may name only its customer; a renewal continues an earlier sale.
+const saleByCustomer: ConversionCreateInput = {
+  externalId: "store-transaction-1",
+  customerId: "buyer",
+  amount: 100,
+  currency: "usd",
+  occurredAt: "2026-12-10T00:00:00Z",
+};
+const renewal: ConversionCreateInput = {
+  ...saleByCustomer,
+  externalId: "store-transaction-2",
+  originConversionId: "cnv_123456789012",
+};
+async function accountPurchases(commish: Commish) {
+  const claim: AttributionClaim = (
+    await commish.attributions.claim(
+      { attributionId: "atr_123456789012", customerId: "buyer" },
+      { idempotencyKey: "claim" },
+    )
+  ).data;
+  const replayed: boolean = claim.replayed;
+  // @ts-expect-error A claim is a write and needs an idempotency key.
+  void commish.attributions.claim({ attributionId: "atr_123456789012", customerId: "buyer" });
+  const found = await commish.attributions.lookupClaim({
+    customerId: "buyer",
+    programId: "prg_123456789012",
+  });
+  // @ts-expect-error No claimed referral may earn: data is nullable.
+  void found.data.attributionId;
+  const earning: ClaimedAttribution | null = found.data;
+  // @ts-expect-error The lookup answers the claim, not a replay flag.
+  void earning?.replayed;
+  const reversal: RefundReversalReceipt = (
+    await commish.refunds.reverse(
+      "rfd_123456789012",
+      { occurredAt: "2026-12-12T00:00:00Z" },
+      { idempotencyKey: "reverse" },
+    )
+  ).data;
+  const restored: number = reversal.adjustment;
+  // @ts-expect-error A reversal is a write and needs an idempotency key.
+  void commish.refunds.reverse("rfd_123456789012", { occurredAt: "2026-12-12T00:00:00Z" });
+  await commish.conversions.create(saleByCustomer, { idempotencyKey: "sale-by-customer" });
+  await commish.conversions.create(renewal, { idempotencyKey: "renewal" });
+  void [replayed, restored];
+}
+void [read, accountPurchases];
 void [Commish, customer, sale];
