@@ -3,6 +3,44 @@
 Notable changes to `@commish/sdk`, `@commish/next`, and `commish`, which release
 together with one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.11.0 - 2026-12-03
+
+### Added
+
+- Purchases the browser cannot follow, such as an app store purchase or a
+  checkout on another device. `commish.attributions.claim` ties a captured
+  referral to your customer ID when the buyer verifies an account, and
+  `commish.attributions.lookupClaim` reads the claimed referral that would earn
+  on a sale now, or null. A referral claimed by, or converted for, another
+  customer is a 409 `attribution_claimed`.
+- `commish.refunds.reverse(refundId, { occurredAt, reason }, { idempotencyKey })`
+  undoes a whole refund you reported through the API and answers the restored
+  commission. Refunds that came from Stripe events cannot be reversed this way.
+- `originConversionId` on a sale continues an earlier API sale of the same
+  customer, with its creator, offer and accepted terms.
+- `@commish/next/guides/account-purchases.md`, the walkthrough for these
+  purchases. `commish init` and the agent guide point to it.
+- `commish attributions claim`, `commish attributions lookup-claim <customerId>`
+  and `commish refunds reverse <refundId>`, and the three operations in
+  `commish api`.
+
+### Changed
+
+- `programId` on a sale is optional. A sale without `attributionToken`,
+  `couponCode` or `emailHash` earns for the customer's claimed referral; when
+  none is eligible Commish answers 422 `no_eligible_referral` and records
+  nothing. `programId` stays required with `couponCode` or `emailHash`.
+- `commish api schema createConversion` no longer lists `programId` as required.
+- The SDK, Next adapter and `commish` launcher release together at 0.11.0.
+  The launcher pins `@commish/sdk@0.11.0`; Next accepts `@commish/sdk@~0.11.0`.
+
+### Known limits
+
+- Commish trusts the sales your server reports and verifies no store receipt.
+  Verify the store's signed transaction on your server before you report it.
+- A buyer who never verifies an account in the browser that holds the referral
+  is not attributed.
+
 ## 0.10.0 - 2026-11-21
 
 ### Added
