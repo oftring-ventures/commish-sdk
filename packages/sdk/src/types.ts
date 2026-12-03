@@ -10,9 +10,13 @@ export type CommissionStatus =
   | "reversed"
   | "withheld";
 
+// A sale names its referral by attributionToken, couponCode or emailHash,
+// continues an earlier API sale (originConversionId), or names only its
+// customer, whose claimed referral then earns. programId is required with
+// couponCode or emailHash; originConversionId excludes all three.
 export type ConversionInput = {
   externalId: string;
-  programId: string;
+  programId?: string;
   customerId: string;
   emailHash?: string;
   amount: number;
@@ -21,6 +25,33 @@ export type ConversionInput = {
   couponCode?: string;
   occurredAt: string;
   metadata: Record<string, string>;
+  originConversionId?: string;
+};
+
+export type AttributionClaimInput = {
+  attributionId: string;
+  customerId: string;
+};
+
+export type AttributionClaim = {
+  attributionId: string;
+  customerId: string;
+  programId: string;
+  expiresAt: string;
+  replayed: boolean;
+};
+
+// The claimed referral that would earn on the customer's sale now.
+export type ClaimedAttribution = {
+  attributionId: string;
+  customerId: string;
+  programId: string;
+  expiresAt: string;
+};
+
+export type ClaimedAttributionQuery = {
+  customerId: string;
+  programId?: string;
 };
 
 export type CustomerIdentifyInput = {
@@ -72,10 +103,18 @@ export type RefundInput = {
   reason?: string;
 };
 
+// Undoes a whole refund the same application reported through the API.
+export type RefundReversalInput = {
+  occurredAt: string;
+  reason?: string;
+};
+
 export type ConversionReceipt =
   | { id: string; commissionId: null; status: null }
   | { id: string; commissionId: string; status: CommissionStatus };
 export type RefundReceipt = { id: string; adjustment: number };
+// adjustment is the restored commission in cents.
+export type RefundReversalReceipt = { refundId: string; adjustment: number };
 export type PublicConversion = {
   id: string;
   programId: string;

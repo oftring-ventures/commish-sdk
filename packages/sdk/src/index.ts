@@ -23,6 +23,10 @@ import {
   webhookDeliveryPageQuery,
 } from "./reads.js";
 import type {
+  AttributionClaim,
+  AttributionClaimInput,
+  ClaimedAttribution,
+  ClaimedAttributionQuery,
   ConversionInput,
   ConversionReceipt,
   CursorPage,
@@ -40,6 +44,8 @@ import type {
   PublicRefund,
   PublicWebhookDelivery,
   RefundInput,
+  RefundReversalInput,
+  RefundReversalReceipt,
   WebhookDeliveryListOptions,
 } from "./types.js";
 
@@ -319,6 +325,34 @@ export class Commish {
         options.idempotencyKey,
       ),
   };
+  /** Referrals that travel with your customer account, for purchases the browser cannot follow. */
+  readonly attributions = {
+    /**
+     * Claims a captured referral (`atr_…`) for your customer ID before the purchase.
+     * A repeat claim for the same customer answers `replayed: true`; a referral held
+     * by another customer is a 409 `attribution_claimed`. A claim moves no money.
+     */
+    claim: (input: AttributionClaimInput, options: { idempotencyKey: string }) =>
+      this.request<{ data: AttributionClaim }>(
+        "/attributions/claim",
+        { method: "POST", body: JSON.stringify(input) },
+        options.idempotencyKey,
+      ),
+    /** The claimed referral that would earn on this customer's sale now, or `{ data: null }`. */
+    lookupClaim: async (input: ClaimedAttributionQuery) => {
+      const { customerId, programId } = input ?? {};
+      if (typeof customerId !== "string" || !customerId || customerId.length > 255)
+        throw new TypeError("Customer ID must be between 1 and 255 characters");
+      const query = new URLSearchParams({ customerId });
+      if (programId !== undefined) {
+        publicId(programId, "prg");
+        query.set("programId", programId);
+      }
+      return this.request<{ data: ClaimedAttribution | null }>(`/attributions/claims?${query}`, {
+        method: "GET",
+      });
+    },
+  };
   readonly customers = {
     retrieve: (id: string) =>
       this.request<{ data: PublicCustomer }>(`/customers/${publicId(id, "cst")}`, {
@@ -345,6 +379,17 @@ export class Commish {
     create: (input: RefundInput, options: { idempotencyKey: string }) =>
       this.request<{ data: { id: string; adjustment: number } }>(
         "/refunds",
+        { method: "POST", body: JSON.stringify(input) },
+        options.idempotencyKey,
+      ),
+    /**
+     * Undoes a whole refund you reported through the API, such as when an app store
+     * reverses its refund, and restores the commission it reversed. Refunds that came
+     * from Stripe events cannot be reversed here.
+     */
+    reverse: (id: string, input: RefundReversalInput, options: { idempotencyKey: string }) =>
+      this.request<{ data: RefundReversalReceipt }>(
+        `/refunds/${publicId(id, "rfd")}/reverse`,
         { method: "POST", body: JSON.stringify(input) },
         options.idempotencyKey,
       ),
