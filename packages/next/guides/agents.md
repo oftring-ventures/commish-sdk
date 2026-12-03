@@ -38,6 +38,17 @@ route group before root links are turned on. After deploying, the order is
 (an agent cannot), then `links verify --root`. A custom handler must forward
 the `x-commish-link-check` header and send `x-commish-link-root: 1`.
 
+## Purchases outside the browser
+
+Independent of Pages. Only when the merchant sells through an app store or the
+buyer may pay on another device, follow `account-purchases.md`: in the sign-up
+and sign-in server handlers, claim the captured referral for the merchant's
+customer ID with `commish.attributions.claim`; report each store transaction
+from the server, after verifying the store's signed transaction, with
+`commish.conversions.create` and only the customer ID; reverse a store-reversed
+refund with `commish.refunds.reverse`. Never report a Stripe purchase this way:
+Commish records those from Stripe events.
+
 ## Copyable AGENTS.md section
 
 Review with the repository owner before copying; the installer never edits agent instructions.

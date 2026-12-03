@@ -94,6 +94,16 @@ test("commands follow the detected package manager and framework", (t) => {
           `- Where the install stands: \`${cli} status --json\` reports each onboarding step`,
         ),
     );
+    // Purchases the browser cannot follow point at a section this version's README has.
+    assert(
+      guide.markdown
+        .split("## References\n")[1]
+        .includes(`blob/v${version}/packages/sdk/README.md#purchases-outside-the-browser`),
+    );
+    assert.match(
+      readFileSync(new URL("../packages/sdk/README.md", import.meta.url), "utf8"),
+      /^## Purchases outside the browser$/m,
+    );
     assert.equal(Object.hasOwn(guide.commands, "wire"), next);
     // The links install is part of the Next playbook only; see the bare-run test for its commands.
     assert.equal(Object.hasOwn(guide.commands, "links"), next);

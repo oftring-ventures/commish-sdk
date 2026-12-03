@@ -152,6 +152,7 @@ test("private, mismatched and incomplete release source is rejected before norma
     "packages/next/src/pages.tsx",
     "packages/next/guides/pages.md",
     "packages/next/guides/agents.md",
+    "packages/next/guides/account-purchases.md",
   ]) {
     const files = source();
     files.delete(name);
