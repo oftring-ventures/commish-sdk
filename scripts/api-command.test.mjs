@@ -19,7 +19,7 @@ const response = (data) => Response.json(data);
 const noRequest = () => assert.fail("unexpected network request");
 test("operation and schema discovery work offline without credentials", async () => {
   const result = await executeApi(["api", "list", "--json"], { env: {}, fetcher: noRequest });
-  assert.equal(Object.keys(result.data).length, 18);
+  assert.equal(Object.keys(result.data).length, 21);
   for (const [name] of Object.values(resourceCommands)) assert(catalog.operations[name]);
   assert(
     (
@@ -223,6 +223,81 @@ test("mutations require an explicit file and reusable identity, never retry", as
     /service_unavailable/,
   );
   assert.equal(calls, 1);
+});
+test("account purchases: claim, claim lookup and refund reversal keep their documented paths", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "commish-api-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sale = (await executeApi(["api", "schema", "createConversion"], { fetcher: noRequest }))
+    .data.body;
+  assert(!sale.required.includes("programId"), "a sale may name only its customer");
+  assert.equal(sale.properties.originConversionId.pattern, "^cnv_[A-Za-z0-9_-]{12,}$");
+  writeFileSync(
+    join(root, "claim.json"),
+    JSON.stringify({ attributionId: "atr_123456789012", customerId: "buyer-42" }),
+  );
+  writeFileSync(
+    join(root, "reversal.json"),
+    JSON.stringify({ occurredAt: "2026-12-12T09:00:00Z" }),
+  );
+  const requests = [];
+  const fetcher = async (url, init) => {
+    requests.push({ url, init });
+    return response({ data: null });
+  };
+  await executeApi(
+    ["attributions", "claim", "--body-file", "claim.json", "--idempotency-key", "claim-1"],
+    { root, env, fetcher },
+  );
+  await executeApi(
+    ["attributions", "lookup-claim", "buyer/42", "--query", "programId=prg_123456789012"],
+    { root, env, fetcher },
+  );
+  await executeApi(
+    [
+      "refunds",
+      "reverse",
+      "rfd_123456789012",
+      "--body-file",
+      "reversal.json",
+      "--idempotency-key",
+      "reverse-1",
+    ],
+    { root, env, fetcher },
+  );
+  assert.deepEqual(
+    requests.map(({ url, init }) => [init.method, url, init.headers["idempotency-key"], init.body]),
+    [
+      [
+        "POST",
+        "https://app.commish.sh/api/v1/attributions/claim",
+        "claim-1",
+        JSON.stringify({ attributionId: "atr_123456789012", customerId: "buyer-42" }),
+      ],
+      [
+        "GET",
+        "https://app.commish.sh/api/v1/attributions/claims?programId=prg_123456789012&customerId=buyer%2F42",
+        undefined,
+        undefined,
+      ],
+      [
+        "POST",
+        "https://app.commish.sh/api/v1/refunds/rfd_123456789012/reverse",
+        "reverse-1",
+        JSON.stringify({ occurredAt: "2026-12-12T09:00:00Z" }),
+      ],
+    ],
+  );
+  for (const command of [
+    ["attributions", "lookup-claim", "buyer", "--query", "programId=not-a-program"],
+    ["refunds", "reverse", "cnv_123456789012", "--body-file", "reversal.json"],
+  ])
+    await assert.rejects(
+      executeApi([...command, "--idempotency-key", "x"], { root, env, fetcher: noRequest }),
+    );
+  await assert.rejects(
+    executeApi(["attributions", "lookup-claim"], { root, env, fetcher: noRequest }),
+    /missing_input|<customerId>/,
+  );
 });
 test("a refused body file says why with the same fixed reasons as manage, before any request", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "commish-api-")),
