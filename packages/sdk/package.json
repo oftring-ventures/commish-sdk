@@ -49,7 +49,7 @@
   },
   "devDependencies": {
     "typescript": "5.9.3",
-    "@types/node": "24.19.2"
+    "@types/node": "24.19.4"
   },
   "bin": {
     "commish": "./bin/init.mjs"
