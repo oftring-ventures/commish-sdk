@@ -669,7 +669,9 @@ commish conversions create --body-file conversion.json --idempotency-key order-1
 `api <operationId>` is a fixed catalog of documented public operations, with
 `--param name=value` and `--query name=value`. It does not forward arbitrary URLs
 or RPCs. Resource commands cover programs, customers, memberships, conversions,
-refunds, commissions, payouts, invitations and webhook deliveries. Browser
+refunds, commissions, payouts, invitations and webhook deliveries, plus referral
+claims (`attributions claim`, `attributions lookup-claim <customerId>`) and
+`refunds reverse <refundId>`. Browser
 attribution capture uses the browser SDK; Pages continue through the Pages SDK.
 Existing integration-key boundaries still apply: customer reads are workspace
 and mode scoped; webhook metadata requires a workspace key.

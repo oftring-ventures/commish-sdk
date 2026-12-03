@@ -227,9 +227,13 @@
               "maxLength": 500
             },
             "default": {}
+          },
+          "originConversionId": {
+            "type": "string",
+            "pattern": "^cnv_[A-Za-z0-9_-]{12,}$"
           }
         },
-        "required": ["externalId", "programId", "customerId", "amount", "currency", "occurredAt"]
+        "required": ["externalId", "customerId", "amount", "currency", "occurredAt"]
       },
       "paginated": false,
       "workspaceKeyOnly": false
@@ -575,6 +579,113 @@
         },
         "required": ["externalId", "conversionId", "amount", "currency", "occurredAt"]
       },
+      "paginated": false,
+      "workspaceKeyOnly": false
+    },
+    "reverseRefund": {
+      "method": "POST",
+      "path": "/refunds/{refundId}/reverse",
+      "summary": "Reverse a refund you reported",
+      "parameters": [
+        {
+          "schema": {
+            "type": "string",
+            "pattern": "^rfd_[A-Za-z0-9_-]{12,}$"
+          },
+          "required": true,
+          "name": "refundId",
+          "in": "path"
+        },
+        {
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "required": true,
+          "name": "Idempotency-Key",
+          "in": "header"
+        }
+      ],
+      "body": {
+        "type": "object",
+        "properties": {
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": ["occurredAt"],
+        "additionalProperties": false
+      },
+      "paginated": false,
+      "workspaceKeyOnly": false
+    },
+    "claimAttribution": {
+      "method": "POST",
+      "path": "/attributions/claim",
+      "summary": "Claim a captured referral for your customer",
+      "parameters": [
+        {
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "required": true,
+          "name": "Idempotency-Key",
+          "in": "header"
+        }
+      ],
+      "body": {
+        "type": "object",
+        "properties": {
+          "attributionId": {
+            "type": "string",
+            "pattern": "^atr_[A-Za-z0-9_-]{12,}$"
+          },
+          "customerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": ["attributionId", "customerId"],
+        "additionalProperties": false
+      },
+      "paginated": false,
+      "workspaceKeyOnly": false
+    },
+    "lookupClaimedAttribution": {
+      "method": "GET",
+      "path": "/attributions/claims",
+      "summary": "Read the claimed referral that would earn on a sale now",
+      "parameters": [
+        {
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "required": true,
+          "name": "customerId",
+          "in": "query"
+        },
+        {
+          "schema": {
+            "type": "string",
+            "pattern": "^prg_[A-Za-z0-9_-]{12,}$"
+          },
+          "required": false,
+          "name": "programId",
+          "in": "query"
+        }
+      ],
+      "body": null,
       "paginated": false,
       "workspaceKeyOnly": false
     },
