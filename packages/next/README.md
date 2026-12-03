@@ -13,6 +13,8 @@ pnpm add --save-exact @commish/sdk@0.10.0 @commish/next@0.10.0
 This guide describes 0.10.0; check [npm](https://www.npmjs.com/package/@commish/next)
 for published availability. Pages first appears in 0.3.0. See the
 [Pages integration guide](guides/pages.md) and [agent guide](guides/agents.md).
+For app store purchases and checkouts on another device, see
+[Purchases outside the browser](guides/account-purchases.md).
 
 The `next` peer range is `>=16.4.1 <17`, which excludes Next.js versions
 affected by the remote-code-execution and Server Actions denial-of-service

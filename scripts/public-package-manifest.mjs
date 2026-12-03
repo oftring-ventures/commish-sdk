@@ -45,7 +45,7 @@ export function publicPackageManifests(files) {
         assert.equal(file.mode, "100644", "CLI modules are plain files");
       }
     if (manifest.files.includes("guides"))
-      for (const name of ["pages", "agents"])
+      for (const name of ["pages", "agents", "account-purchases"])
         assert(read(`${root}/guides/${name}.md`).length > 0, "missing shipped guide");
     const {
       name,

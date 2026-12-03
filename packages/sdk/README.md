@@ -542,7 +542,8 @@ When the buyer pays where the browser's referral cannot follow, such as an app
 store purchase or a checkout on another device, the referral travels with your
 customer account. These calls use an application-scoped secret key from your
 server. Commish trusts what your server reports, as for every sale that does not
-come through Stripe.
+come through Stripe. `@commish/next` ships the full walkthrough, including the
+store-specific steps, as `guides/account-purchases.md`.
 
 ```ts
 // The buyer verified an account on your site while holding a captured referral.

@@ -96,6 +96,7 @@ Report package installation, configuration verification and the attributed TEST 
 
 - Guide: ${docs}
 - SDK guide for this version: ${sdkGuide}
+- Purchases the browser cannot follow (an app store, another device): claim the referral when the buyer verifies an account, then report each verified transaction by customer ID. See ${sdkGuide}#purchases-outside-the-browser.
 - Workflow contract: \`${cli} agent --json\`; every command: \`${cli} --help\`
 - Where the install stands: \`${commands.status}\` reports each onboarding step, the evidence it rests on and the exact next command or browser action. It changes nothing. Run it when you resume or take over an install, and before you report.
 - Keep this guidance in the repository: \`${cli} agent setup\` plans, and with \`--write\` adds, a Commish section in AGENTS.md and a skill for this version.
