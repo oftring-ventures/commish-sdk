@@ -643,7 +643,7 @@ test("source shape fails closed on modes, orphans, toolchain drift, lockfile ori
           m.peerDependencies.next = ">=16.4.0 <17";
           m.devDependencies.next = "16.4.0";
         }),
-      /below 16\.4\.1/,
+      /below 16\.4\.6/,
     ],
     [
       "untested next peer floor",

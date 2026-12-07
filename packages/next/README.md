@@ -16,10 +16,11 @@ for published availability. Pages first appears in 0.3.0. See the
 For app store purchases and checkouts on another device, see
 [Purchases outside the browser](guides/account-purchases.md).
 
-The `next` peer range is `>=16.4.1 <17`, which excludes Next.js versions
+The `next` peer range is `>=16.4.6 <17`, which excludes Next.js versions
 affected by the remote-code-execution and Server Actions denial-of-service
-advisories fixed in 16.4.1.
-Existing merchants should upgrade Next to 16.4.1 or newer before upgrading
+advisories fixed in 16.4.1 and the cache, cookie and image optimization
+disclosure advisories fixed in 16.4.5.
+Existing merchants should upgrade Next to 16.4.6 or newer before upgrading
 this package so their production application uses the patched framework.
 
 ## Capture route

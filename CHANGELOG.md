@@ -3,6 +3,16 @@
 Notable changes to `@commish/sdk`, `@commish/next`, and `commish`, which release
 together with one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Security
+
+- Raise the Next.js minimum and tested version to 16.4.6, fixing
+  GHSA-7qx7-33qx-rqx2, GHSA-f3mh-rxg3-f5g2, GHSA-mfr8-8qww-v76h,
+  GHSA-pc58-hwjq-p385, GHSA-rhh4-g77r-r9qj, GHSA-vc7v-qv4w-wrv8 and
+  GHSA-vvgp-ww4w-46vf. Next.js applications must upgrade to 16.4.6 or later
+  in the 16.x line before installing this release.
+
 ## 0.11.0 - 2026-12-03
 
 ### Added
