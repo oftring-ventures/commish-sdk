@@ -286,7 +286,9 @@ const paid = {
   data: {
     object: {
       id: "in_1",
+      status: "paid",
       amount_paid: 1900,
+      currency: "usd",
       parent: { subscription_details: { metadata: { commish_friend: "friend-1" } } },
     },
   },

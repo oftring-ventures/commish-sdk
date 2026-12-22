@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 // it accepts. Tests start it; nothing here talks to a network.
 const keyPattern = /^cm_test_rk_[A-Za-z0-9_-]{43}$/;
 const id = (value) => typeof value === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(value);
+const count = (value) => Number.isInteger(value) && value >= 1 && value <= 1e12;
 const only = (value, names) =>
   value !== null &&
   typeof value === "object" &&
@@ -54,7 +55,10 @@ export async function startReferralsServer({
     code: null,
     customers: new Map(),
     friends: new Map(),
-    refunds: new Set(),
+    /** What went back so far of each payment, by friend and payment. Null is all of it. */
+    refunds: new Map(),
+    /** Every payment of a friend, by its ID: whose, how much, and how much went back. */
+    payments: new Map(),
     gifts: new Map(),
     /** Friends who joined a while ago without a payment. */
     unpaid: new Set(),
@@ -174,39 +178,57 @@ export async function startReferralsServer({
     }
     if (method === "POST" && path === "/payments") {
       if (
-        !only(body, ["friendId", "paymentId", "paidAt", "sameCard"]) ||
+        !only(body, ["friendId", "paymentId", "paidAt", "amount", "currency", "sameCard"]) ||
         !id(body.friendId) ||
         !id(body.paymentId) ||
         !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(body.paidAt) ||
+        !count(body.amount) ||
+        !/^[a-z]{3}$/.test(body.currency) ||
         ![true, false, null].includes(body.sameCard)
       )
         throw invalid();
       const friend = state.friends.get(body.friendId);
       if (!friend) return { status: "not_referred" };
-      const first = friend.status === "joined";
-      if (first) {
+      const { friendId, paymentId, amount, currency } = body;
+      const known = state.payments.get(paymentId);
+      if (known && known.friendId !== friendId) throw invalid();
+      const back = state.refunds.get(`${friendId} ${paymentId}`);
+      const refunded = back === undefined ? 0 : Math.min(amount, back ?? amount);
+      if (!known) state.payments.set(paymentId, { friendId, amount, currency, refunded });
+      if (friend.status === "joined") {
         friend.paymentId = body.paymentId;
         friend.paidAt = body.paidAt;
         friend.waitsUntil = new Date(Date.parse(body.paidAt) + 30 * 86_400_000).toISOString();
         friend.sameCard = body.sameCard;
-        friend.status = state.refunds.has(body.paymentId)
-          ? "refunded"
-          : body.sameCard
-            ? "review"
-            : "waiting";
+        friend.status = refunded === amount ? "refunded" : body.sameCard ? "review" : "waiting";
       }
       return {
-        status: first ? "recorded" : "already_recorded",
+        status: known ? "already_recorded" : "recorded",
         reward: { status: friend.status, waitsUntil: friend.waitsUntil },
       };
     }
     if (method === "POST" && path === "/refunds") {
-      if (!only(body, ["friendId", "paymentId"]) || !id(body.friendId) || !id(body.paymentId))
+      if (
+        !only(body, ["friendId", "paymentId", "amount"]) ||
+        !id(body.friendId) ||
+        !id(body.paymentId) ||
+        !(body.amount === null || count(body.amount))
+      )
         throw invalid();
       const friend = state.friends.get(body.friendId);
       if (!friend) return { status: "not_referred" };
-      state.refunds.add(body.paymentId);
+      const about = `${body.friendId} ${body.paymentId}`;
+      const before = state.refunds.get(about);
+      // Reports can come in any order, and what went back only grows.
+      if (before !== null && (body.amount === null || body.amount > (before ?? 0)))
+        state.refunds.set(about, body.amount);
+      const payment = state.payments.get(body.paymentId);
+      if (payment?.friendId !== body.friendId) return { status: "no_reward" };
+      const back = Math.min(payment.amount, body.amount ?? payment.amount);
+      payment.refunded = Math.max(payment.refunded, back);
       if (friend.paymentId !== body.paymentId) return { status: "no_reward" };
+      if (friend.status === "refunded") return { status: "reward_ended" };
+      if (payment.refunded < payment.amount) return { status: "reward_kept" };
       const mine = [...state.gifts.values()].find(
         (item) => item.friend === friend && item.gift.for === "customer",
       );

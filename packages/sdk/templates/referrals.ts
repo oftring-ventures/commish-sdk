@@ -156,6 +156,11 @@ export async function withReferral<const T extends object>(
  * Call this in your Stripe webhook, with the event Stripe’s signature already proved.
  * It runs after your response, so it never holds up or fails your own handling. It
  * also gives rewards that are waiting: Stripe’s events are when your app looks for them.
+ *
+ * Commish gets the friend’s ID in your app, the payment’s ID, the time, the amount, the
+ * currency, how much went back later, and whether the card was one of the customer who
+ * shared: yes, no or unknown. It never gets a name, an email address, a card or a Stripe
+ * key from this. The events it uses most are invoice.paid, charge.refunded and charge.dispute.closed.
  */
 export function referralPayment(event: unknown, stripe?: unknown): void {
   const report = () => referrals.stripeEvent(event, stripe);

@@ -193,11 +193,12 @@ export function stripeAccount() {
     if (invoice.amount_paid > 0) charge(invoice, invoice.amount_paid, card);
     return invoice;
   }
-  /** One more charge for an invoice. Several can share what it comes to. */
+  /** One more charge for an invoice. Several can share what it came to. */
   function charge(invoice, amount, card = "card_a") {
     const made = {
       id: id("ch"),
       object: "charge",
+      currency: invoice.currency,
       created: invoice.status_transitions.paid_at,
       amount,
       amount_refunded: 0,
@@ -240,11 +241,13 @@ export function stripeAccount() {
     });
   }
   /** Disputes a charge, or moves its dispute on. `disputed` stays true for good. */
-  function dispute(charge, status) {
+  function dispute(charge, status, { amount = charge.amount, currency = charge.currency } = {}) {
     charge.disputed = true;
     const open = state.disputes.find((item) => item.charge === charge.id);
-    if (open) open.status = status;
-    else state.disputes.push({ id: id("du"), object: "dispute", charge: charge.id, status });
+    if (open) return Object.assign(open, { status });
+    const made = { id: id("du"), object: "dispute", charge: charge.id, status, amount, currency };
+    state.disputes.push(made);
+    return made;
   }
 
   /** The client of an app. An older one has no list of what paid an invoice. */
@@ -435,8 +438,12 @@ export function stripeAccount() {
         : {
             invoicePayments: {
               list: method("invoicePayments.list", (query) => {
-                const paid = chargesOf(query.invoice).map(({ payment_intent }) => ({
-                  invoice: query.invoice,
+                const { payment_intent: wanted } = query.payment ?? {};
+                const listed = wanted
+                  ? [...state.charges.values()].filter((item) => item.payment_intent === wanted)
+                  : chargesOf(query.invoice);
+                const paid = listed.map(({ payment_intent, invoice }) => ({
+                  invoice,
                   status: "paid",
                   payment: { type: "payment_intent", payment_intent },
                 }));

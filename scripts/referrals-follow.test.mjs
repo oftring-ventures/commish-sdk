@@ -164,6 +164,8 @@ test("the first referral is followed from the link to the reward", {
       friendId: "f1",
       paymentId: "in_1",
       paidAt: new Date().toISOString(),
+      amount: 1900,
+      currency: "usd",
       sameCard: false,
     });
   const tools = forwarding(`${new URL(app.url).host}/api/stripe`);
@@ -282,6 +284,8 @@ async function working(t, reward) {
       friendId,
       paymentId: "in_1",
       paidAt: new Date().toISOString(),
+      amount: 1900,
+      currency: "usd",
       sameCard: false,
     });
   const run = async (args, on = {}) => {

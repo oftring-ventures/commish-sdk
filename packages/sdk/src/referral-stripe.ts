@@ -35,6 +35,13 @@ export type ReferralStripePerson = {
   email?: string | null;
 };
 
+/** What the app has to change, for mistakes a code alone doesn't explain. */
+const explained: Record<string, string> = {
+  invalid_amount:
+    "Pass a whole number from 1, in the currency’s smallest unit, such as 1900 for $19",
+  invalid_currency: "Pass three small letters, as Stripe writes them, such as usd",
+};
+
 /** Never carries the key, or anything a server said beyond its error code. */
 export class ReferralsError extends Error {
   constructor(
@@ -42,7 +49,7 @@ export class ReferralsError extends Error {
     readonly status = 0,
     readonly requestId?: string,
   ) {
-    super(`Commish referrals: ${code}`);
+    super([`Commish referrals: ${code}`, explained[code]].filter(Boolean).join(". "));
     this.name = "ReferralsError";
   }
 }
@@ -196,29 +203,53 @@ export async function chargesFor(invoice: Fields, stripe: StripeReader): Promise
 
 /** What a dispute is once the business has its money for good. */
 const settled = ["won", "warning_closed", "prevented"];
-async function disputesOf(charge: Fields, stripe: StripeReader): Promise<unknown[]> {
+async function disputesOf(charge: Fields, stripe: StripeReader): Promise<Fields[]> {
   const listed = part(stripe, "disputes").list({ charge: idOf(charge), limit: 100 } as never);
   const { data, has_more } = await listed.catch((error) => {
     if (fields(error).type !== "StripePermissionError") throw error;
     throw new ReferralsError("stripe_permission_missing: Disputes");
   });
   if (!data.length || has_more) throw new ReferralsError("dispute_unknown");
-  return data.map((dispute) => fields(dispute).status);
+  return data.map(fields);
+}
+/** What was refunded of one charge, and how its disputes stand. */
+async function backOf(charge: Fields, stripe: StripeReader) {
+  const amount = Number(charge.amount);
+  if (charge.refunded === true) return { amount, back: amount, lost: false, disputed: false };
+  // `disputed` stays true after a win, so the dispute itself has to say how it ended.
+  const disputes =
+    charge.disputed === true || charge.dispute ? await disputesOf(charge, stripe) : [];
+  return {
+    amount,
+    back: Number(charge.amount_refunded ?? 0),
+    lost: disputes.some(({ status }) => status === "lost"),
+    disputed: disputes.some(({ status }) => status !== "lost" && !settled.includes(String(status))),
+  };
 }
 /**
- * Where the money of a payment is: with the business, back with who paid, or in a
- * dispute that isn't over. Throws when Stripe can't say.
+ * How much of a payment went back so far, over all of its charges, whether it counts as
+ * all of it, and whether a dispute isn't over. `paid` is what an invoice came to. Throws
+ * when Stripe can't say.
+ *
+ * Any lost dispute is all of it, whatever part it was about: a payment somebody took back
+ * through their bank earns nothing. What the business did keep of it is missing from what
+ * Commish adds up, so that total can be slightly low.
  */
 export async function moneyOf(
   charges: Fields[],
   stripe: StripeReader,
-): Promise<"kept" | "returned" | "disputed"> {
-  if (charges.length && charges.every(({ refunded }) => refunded === true)) return "returned";
-  // `disputed` stays true after a win, so the dispute itself has to say how it ended.
-  const disputed = charges.filter((charge) => charge.disputed === true || charge.dispute);
-  const found = (await Promise.all(disputed.map((charge) => disputesOf(charge, stripe)))).flat();
-  if (found.includes("lost")) return "returned";
-  return found.every((status) => settled.includes(String(status))) ? "kept" : "disputed";
+  paid?: unknown,
+): Promise<{ back: number; all: boolean; disputed: boolean }> {
+  const each = await Promise.all(charges.map((charge) => backOf(charge, stripe)));
+  const sum = (of: "amount" | "back") => each.reduce((all, charge) => all + charge[of], 0);
+  const charged = sum("amount");
+  const total = Number(paid) > 0 ? Number(paid) : charged;
+  // Money beyond what the invoice came to was never part of the payment.
+  const back = Math.max(0, sum("back") - Math.max(0, charged - total));
+  if (!Number.isFinite(back) || !Number.isFinite(total))
+    throw new ReferralsError("invalid_response");
+  const all = each.some(({ lost }) => lost) || (total > 0 && back >= total);
+  return { back: all ? total : back, all, disputed: each.some((one) => one.disputed) };
 }
 /** The ID of the coupon that takes this many dollars off for a friend. */
 export const friendCoupon = (dollars: number) => `commish_friend_${dollars}_usd`;

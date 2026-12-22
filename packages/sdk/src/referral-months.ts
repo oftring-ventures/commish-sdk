@@ -178,14 +178,14 @@ async function costPaid(
   const cost = await costOn(invoice, prices, stripe);
   if (!(cost > 0)) return null;
   const charges = await chargesFor(invoice, stripe);
-  if ((await moneyOf(charges, stripe)) !== "kept") return null;
+  const money = await moneyOf(charges, stripe, invoice.amount_paid);
+  if (money.all || money.disputed) return null;
   // A part that went back, to the card or as credit, wasn't paid either. Nor was a part
   // that was taken off before they paid.
-  const refunds = charges.reduce((sum, charge) => sum + Number(charge.amount_refunded ?? 0), 0);
   const noted = Number(invoice.post_payment_credit_notes_amount ?? 0);
   // A note can be about money that went back to the card, so with both the notes say more.
   const later =
-    refunds && noted ? refunds + (await otherwiseBack(invoice, stripe)) : refunds + noted;
+    money.back && noted ? money.back + (await otherwiseBack(invoice, stripe)) : money.back + noted;
   const back = later + Number(invoice.pre_payment_credit_notes_amount ?? 0);
   return back < total ? cost * (1 - back / total) : null;
 }

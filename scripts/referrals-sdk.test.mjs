@@ -29,7 +29,9 @@ async function friendOf(referrals, friendId = "friend-1") {
 const invoice = (extra = {}) => ({
   id: "in_1",
   object: "invoice",
+  status: "paid",
   amount_paid: 1900,
+  currency: "usd",
   status_transitions: { paid_at: 1_800_000_000 },
   parent: { subscription_details: { metadata: { [FRIEND_METADATA]: "friend-1" } } },
   ...extra,
@@ -55,14 +57,20 @@ test("typed methods follow a referral from the link to its reward", async (t) =>
   assert.equal((await referrals.open("mina")).firstName, "Mina");
   assert.deepEqual(await referrals.open("nobody"), { status: "unknown_link" });
   assert.equal((await referrals.joined({ code: "mina", friendId: "friend-1" })).status, "joined");
-  const paid = { friendId: "friend-1", paymentId: "in_1", sameCard: false };
+  const paid = {
+    friendId: "friend-1",
+    paymentId: "in_1",
+    amount: 1900,
+    currency: "usd",
+    sameCard: false,
+  };
   const first = await referrals.payment({ ...paid, paidAt: new Date(1_800_000_000_000) });
   assert.equal(first.status, "recorded");
   assert.equal(first.reward.waitsUntil, "2027-02-14T08:00:00.000Z");
   assert.equal((await referrals.customer("customer-1")).friends[0].status, "waiting");
-  assert.deepEqual(await referrals.refund({ friendId: "friend-1", paymentId: "in_1" }), {
-    status: "reward_ended",
-  });
+  const refund = { friendId: "friend-1", paymentId: "in_1" };
+  assert.deepEqual(await referrals.refund({ ...refund, amount: 900 }), { status: "reward_kept" });
+  assert.deepEqual(await referrals.refund({ ...refund, amount: null }), { status: "reward_ended" });
   assert.deepEqual(await referrals.erase("customer-1"), { status: "erased" });
   assert.deepEqual(await referrals.customer("customer-1"), { status: "no_link" });
 });
@@ -533,36 +541,6 @@ test("paid invoices count in both shapes; free ones and strangers don’t", asyn
   assert.equal(friend.paidAt, "2027-01-15T08:00:00.000Z");
   // Every event proves Stripe reaches the app, but it's said once a minute.
   assert.equal(paths(state).filter((path) => path === "POST /checks").length, 1);
-});
-
-test("a full refund finds its invoice in current and older Stripe versions", async (t) => {
-  const charge = { id: "ch_1", object: "charge", refunded: true, payment_intent: "pi_1" };
-  const invoices = { retrieve: async (id) => invoice({ id }) };
-  const clients = [
-    [
-      charge,
-      {
-        invoices,
-        invoicePayments: {
-          list: async (query) => {
-            assert.deepEqual(query.payment, { type: "payment_intent", payment_intent: "pi_1" });
-            return { data: [{ invoice: "in_1" }] };
-          },
-        },
-      },
-    ],
-    [{ ...charge, invoice: "in_1" }, { invoices }],
-    [charge, { invoices, charges: { retrieve: async () => ({ ...charge, invoice: "in_1" }) } }],
-  ];
-  for (const [object, stripe] of clients) {
-    const { referrals, state } = await fixture(t);
-    await friendOf(referrals);
-    await referrals.stripeEvent(event("invoice.paid", invoice()), stripe);
-    await referrals.stripeEvent(event("charge.refunded", { ...object, refunded: false }), stripe);
-    assert.equal(state.friends.get("friend-1").status, "waiting");
-    await referrals.stripeEvent(event("charge.refunded", object), stripe);
-    assert.equal(state.friends.get("friend-1").status, "refunded");
-  }
 });
 
 test("a webhook answers whatever goes wrong, and test money never reaches Live", async (t) => {

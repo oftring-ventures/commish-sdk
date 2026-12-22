@@ -19,7 +19,8 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   a card of the customer who shared is noticed, and no card detail leaves your app.
   Customers get months and dollars as credit on their Stripe balance. A friend gets free
   months as a trial and dollars as a coupon, or as credit where a coupon can't be used.
-  Any other reward calls a function you write.
+  Any other reward calls a function you write. Each payment of a friend is reported with
+  its amount and currency, and so is what goes back later.
 
 ### Security
 

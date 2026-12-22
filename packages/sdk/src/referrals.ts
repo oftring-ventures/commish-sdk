@@ -2,19 +2,22 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { creditFriend, DOLLARS_METADATA, dollarsAtCheckout } from "./referral-dollars.js";
 import {
   checkedGift,
-  firstPaidInvoice,
   type GiftOutcome,
   giveGift,
   type OwnRewards,
+  paidInvoices,
   type ReferralGift,
   TEST_CUSTOMER,
 } from "./referral-gifts.js";
 import {
+  chargesFor,
   customersOf,
   type Fields,
   fields,
   idOf,
+  moneyOf,
   paidWithCardOf,
+  part,
   pickCustomer,
   type ReferralStripePerson,
   ReferralsError,
@@ -145,6 +148,10 @@ function externalId(value: unknown): string {
   if (typeof value !== "string" || !idPattern.test(value)) throw new ReferralsError("invalid_id");
   return value;
 }
+function smallestUnits(value: unknown): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 1) throw new ReferralsError("invalid_amount");
+  return Number(value);
+}
 function addMonths(from: number, months: number): number {
   const date = new Date(from);
   const day = date.getUTCDate();
@@ -257,6 +264,8 @@ export class Referrals {
   }
 
   /**
+   * For every payment of a friend, renewals too. `amount` is what they paid, in the
+   * currency's smallest unit, and `currency` three small letters, both as Stripe has them.
    * `sameCard` says whether the friend paid with a card of the customer who shared.
    * Null when that couldn't be compared.
    */
@@ -264,21 +273,35 @@ export class Referrals {
     friendId: string;
     paymentId: string;
     paidAt: Date | string;
+    amount: number;
+    currency: string;
     sameCard: boolean | null;
   }): Promise<ReferralPayment> {
+    if (typeof input.currency !== "string" || !/^[a-z]{3}$/.test(input.currency))
+      throw new ReferralsError("invalid_currency");
     return this.request("POST", "/payments", {
       friendId: externalId(input.friendId),
       paymentId: externalId(input.paymentId),
       paidAt: new Date(input.paidAt).toISOString(),
+      amount: smallestUnits(input.amount),
+      currency: input.currency,
       sameCard: input.sameCard,
     });
   }
 
-  /** Only for a payment refunded in full. */
-  async refund(input: { friendId: string; paymentId: string }): Promise<ReferralRefund> {
+  /**
+   * `amount` is how much of the payment went back so far, or null when all of it did.
+   * All of it ends a reward that wasn't given yet. A part doesn't.
+   */
+  async refund(input: {
+    friendId: string;
+    paymentId: string;
+    amount: number | null;
+  }): Promise<ReferralRefund> {
     return this.request("POST", "/refunds", {
       friendId: externalId(input.friendId),
       paymentId: externalId(input.paymentId),
+      amount: input.amount === null ? null : smallestUnits(input.amount),
     });
   }
 
@@ -471,13 +494,13 @@ export class Referrals {
   }
 
   /**
-   * Reads one event the app has already verified, and reports a friend's payment
-   * or full refund. Pass the app's Stripe client, which a refund needs: Stripe
-   * sends no invoice with it. It also compares the card that paid with the saved cards
-   * of the customer who shared, and gives the rewards that are waiting. Never throws,
-   * so the webhook still answers.
+   * Reads one event the app has already verified, and reports a friend's payment, or
+   * how much of one went back: refunds, and disputes that were lost. Pass the app's
+   * Stripe client, which the last two need: Stripe sends no invoice with them. It also
+   * compares the card that paid with the saved cards of the customer who shared, and
+   * gives the rewards that are waiting. Never throws, so the webhook still answers.
    *
-   * The invoice's ID names the payment, because both events lead to it. What isn't
+   * The invoice's ID names the payment, because all of these lead to it. What isn't
    * counted is logged with the event's ID, never with an ID of a person.
    */
   async stripeEvent(event: unknown, stripe?: unknown): Promise<void> {
@@ -496,8 +519,14 @@ export class Referrals {
           stripe as StripeReader | undefined,
           eventId,
         );
-      else if (type === "charge.refunded" && object.refunded === true)
-        answer = await this.refundedCharge(object, stripe as StripeReader | undefined);
+      else if (type === "charge.refunded")
+        answer = await this.returnedCharge(object, stripe as StripeReader | undefined);
+      // Some bank debits are lost from the start, and never close.
+      else if (
+        (type === "charge.dispute.closed" || type === "charge.dispute.created") &&
+        object.status === "lost"
+      )
+        answer = await this.lostDispute(object, stripe as StripeReader | undefined);
       if (answer?.status === "not_referred")
         this.report(
           "A Stripe event is from a customer who isn’t known as a referred friend. If nobody sent them, there’s nothing to do",
@@ -612,15 +641,27 @@ export class Referrals {
     }
   }
 
-  /** Looks for a friend's payment that was never reported, by the name in its metadata. */
+  /** Looks for payments of a friend that were never reported, by the name in their metadata. */
   private async findPayment(friendId: unknown, stripe: StripeReader) {
     try {
       const id = externalId(friendId);
-      const invoice = await within(
-        subscriptionsNamed(id, stripe).then((found) => firstPaidInvoice(found, stripe)),
+      const invoices = await within(
+        subscriptionsNamed(id, stripe).then((found) => paidInvoices(found, stripe)),
         15_000,
       );
-      if (invoice) await this.reportInvoice(id, invoice, null, stripe);
+      for (const invoice of invoices) {
+        try {
+          // What went back goes first: once a payment is known, nobody looks here again.
+          await this.reportReturned(id, invoice, stripe);
+          await this.reportInvoice(id, invoice, null, stripe);
+        } catch (error) {
+          this.report(
+            "A friend’s payment wasn’t reported. Resend its events in Stripe: refunds and disputes first, then invoice.paid",
+            error,
+            idOf(invoice) ?? undefined,
+          );
+        }
+      }
     } catch (error) {
       this.report("Stripe wasn’t asked about a friend whose payment is missing", error);
     }
@@ -634,6 +675,8 @@ export class Referrals {
   ) {
     const friendId = invoiceFriend(invoice);
     const paymentId = idOf(invoice);
+    // Stripe also says that a payment succeeded when it was only a part of the invoice.
+    if (invoice.status !== "paid") return;
     if (!friendId || !paymentId || !(Number(invoice.amount_paid) > 0)) return;
     return this.reportInvoice(friendId, invoice, created, stripe, eventId);
   }
@@ -652,6 +695,8 @@ export class Referrals {
       friendId,
       paymentId: externalId(idOf(invoice)),
       paidAt: new Date(typeof paid === "number" ? paid * 1000 : Date.now()),
+      amount: Number(invoice.amount_paid),
+      currency: String(invoice.currency),
       sameCard,
     });
   }
@@ -690,14 +735,36 @@ export class Referrals {
     return customer ? paidWithCardOf(customer, invoice, stripe) : null;
   }
 
-  private async refundedCharge(charge: Fields, stripe: StripeReader | undefined) {
+  private async returnedCharge(charge: Fields, stripe: StripeReader | undefined) {
     if (!stripe) throw new ReferralsError("stripe_client_required");
     const invoiceId = await within(chargeInvoice(charge, stripe), 8_000);
     if (!invoiceId) return;
-    const friendId = invoiceFriend(
-      fields(await within(stripe.invoices.retrieve(invoiceId), 8_000)),
+    const invoice = fields(await within(stripe.invoices.retrieve(invoiceId), 8_000));
+    const friendId = invoiceFriend(invoice);
+    return friendId ? this.reportReturned(friendId, invoice, stripe) : undefined;
+  }
+
+  private async lostDispute(dispute: Fields, stripe: StripeReader | undefined) {
+    if (!stripe) throw new ReferralsError("stripe_client_required");
+    const charge = await within(
+      part(stripe, "charges").retrieve(externalId(idOf(dispute.charge))),
+      8_000,
     );
-    return friendId ? this.refund({ friendId, paymentId: invoiceId }) : undefined;
+    return this.returnedCharge(fields(charge), stripe);
+  }
+
+  /** Reports how much of an invoice went back so far, if anything did. */
+  private async reportReturned(friendId: string, invoice: Fields, stripe: StripeReader) {
+    const look = async () =>
+      moneyOf(await chargesFor(invoice, stripe), stripe, invoice.amount_paid);
+    const { back, all } = await within(look(), 8_000);
+    if (!back) return;
+    return this.refund({
+      friendId,
+      paymentId: externalId(idOf(invoice)),
+      // All of what an unpaid invoice got so far isn't all of the payment yet.
+      amount: all && invoice.status === "paid" ? null : back,
+    });
   }
 
   /** Lets the setup page see that Stripe reaches this app. Test only. */
