@@ -12,6 +12,8 @@ import { startReferralsServer } from "./fixtures/referrals-server.mjs";
 
 const executable = fileURLToPath(new URL("../packages/sdk/bin/init.mjs", import.meta.url));
 const ansi = "\u001b";
+// Everything is added, and the app still has to be started.
+const added = 2;
 const key = /cm_test_rk_[A-Za-z0-9_-]{43}/;
 async function serve(t, options) {
   const server = await startReferralsServer(options);
@@ -22,10 +24,25 @@ async function serve(t, options) {
 async function add(app, server, args = [], tools = {}) {
   const said = { out: [], events: [] };
   const code = await runAddCommand(
-    ["referrals", ...(server ? ["--api-url", server.url] : []), ...args],
+    // One look at an app that isn’t there: what happens after is tested on its own.
+    // The time to wait covers the approval, so a test that approves by hand gives some.
+    [
+      "referrals",
+      ...(server
+        ? [
+            "--api-url",
+            server.url,
+            "--app-url",
+            "http://localhost:1",
+            ...(args.includes("--wait") ? [] : ["--wait", "0"]),
+          ]
+        : []),
+      ...args,
+    ],
     {
       root: app.root,
       signals: new EventEmitter(),
+      tools: { onPath: () => false, runTool: async () => ({ code: 1, output: "" }) },
       launch: fakeInstaller(app).launch,
       out: (text) => said.out.push(text),
       diagnostic: (text) => said.events.push(JSON.parse(text)),
@@ -68,10 +85,12 @@ test("an approved run adds all five, and a second run changes nothing", async (t
   const server = await serve(t);
   const installer = fakeInstaller(app);
   const first = await add(app, server, ["--json"], { launch: installer.launch });
-  assert.equal(first.code, 0, first.text);
-  assert.equal(first.receipt.status, "added");
+  assert.equal(first.code, added, first.text);
+  assert.equal(first.receipt.status, "waiting");
   assert.deepEqual(
-    first.events.map((event) => event.status).filter((status) => status !== "change"),
+    first.events
+      .map((event) => event.status)
+      .filter((status) => !["change", "checking", "step"].includes(status)),
     [
       "plan",
       "authorization_required",
@@ -102,8 +121,8 @@ test("an approved run adds all five, and a second run changes nothing", async (t
   const kept = listing(app).filter((path) => lstatSync(join(app.root, path)).isFile());
   const bodies = kept.map((path) => app.read(path));
   const second = await add(app, server, ["--json"], { launch: installer.launch });
-  assert.equal(second.code, 0);
-  assert.equal(second.receipt.status, "added");
+  assert.equal(second.code, added);
+  assert.equal(second.receipt.status, "waiting");
   assert.equal(installer.runs.length, 1);
   assert.equal(server.state.setups.size, 1);
   assert.deepEqual(
@@ -118,7 +137,7 @@ test("before approval only the private folder is written, and a stopped run goes
   const server = await serve(t, { approve: "by_hand" });
   const before = listing(app);
   const signals = new EventEmitter();
-  const waiting = add(app, server, ["--json"], { signals });
+  const waiting = add(app, server, ["--json", "--wait", "30"], { signals });
   while (!server.state.requests.some(({ method }) => method === "GET"))
     await new Promise((resolve) => setTimeout(resolve, 50));
   signals.emit("SIGINT");
@@ -133,7 +152,7 @@ test("before approval only the private folder is written, and a stopped run goes
 
   server.approveSetup(link.approvalUrl.split("/").at(-1));
   const again = await add(app, server, ["--json"]);
-  assert.equal(again.code, 0);
+  assert.equal(again.code, added);
   assert.equal(server.state.setups.size, 1);
 });
 
@@ -143,7 +162,7 @@ test("a refused request starts over; an old one gets a new link", async (t) => {
   const run = (then) => {
     const signals = new EventEmitter();
     const events = [];
-    return add(app, server, ["--json"], {
+    return add(app, server, ["--json", "--wait", "4"], {
       signals,
       diagnostic: (text) => {
         const event = JSON.parse(text);
@@ -160,7 +179,7 @@ test("a refused request starts over; an old one gets a new link", async (t) => {
     signals.emit("SIGINT");
   });
   const done = await run((id) => server.approveSetup(id));
-  assert.equal(done.code, 0);
+  assert.equal(done.code, added);
   assert.equal(server.state.setups.size, 3);
 });
 
@@ -170,7 +189,7 @@ test("a server that fails part of the way is asked again", async (t) => {
   server.fail(/\/api\/cli\/referrals$/, 503);
   const down = await add(app, server, ["--json"]);
   assert.deepEqual([down.code, down.receipt.code], [2, "service_unavailable"]);
-  const done = await add(app, server, ["--json"], {
+  const done = await add(app, server, ["--json", "--wait", "10"], {
     diagnostic: (text) => {
       const event = JSON.parse(text);
       if (event.status !== "authorization_required") return;
@@ -178,7 +197,7 @@ test("a server that fails part of the way is asked again", async (t) => {
       server.approveSetup(event.approvalUrl.split("/").at(-1));
     },
   });
-  assert.equal(done.code, 0);
+  assert.equal(done.code, added);
 });
 
 test("what a server says can’t steer the terminal, and it can’t set the pace past its link", async (t) => {
@@ -197,7 +216,7 @@ test("what a server says can’t steer the terminal, and it can’t set the pace
   });
   assert.equal(events.find(({ status }) => status === "approved").projectName, "Driftnote", text);
 
-  const late = await add(referralsApp(t), server, ["--json"], {
+  const late = await add(referralsApp(t), server, ["--json", "--wait", "30"], {
     fetcher: async (_url, { method }) =>
       method === "POST"
         ? Response.json({ data: { ...setup, status: "pending" } })
@@ -218,7 +237,7 @@ test("a package that can’t be added stops before the code changes", async (t) 
   assert.deepEqual([failed.code, failed.receipt.code], [1, "install_failed"]);
   assert.match(failed.receipt.guidance, /pnpm add --save-exact/);
   assert.doesNotMatch(app.read("lib/auth.ts"), /friendJoined/);
-  assert.equal((await add(app, server)).code, 0);
+  assert.equal((await add(app, server)).code, added);
 });
 
 test("code it doesn’t know is left alone, with what to do", async (t) => {
@@ -233,7 +252,8 @@ test("code it doesn’t know is left alone, with what to do", async (t) => {
   assert.match(text, /await friendJoined\(\{ id: user\.id/);
   assert(app.read("lib/auth.ts").endsWith(options));
   app.write("lib/auth.ts", `${app.read("lib/auth.ts")}await friendJoined(user);\n`);
-  assert.equal((await add(app, server)).code, 0);
+  const { receipt } = await add(app, server, ["--json"]);
+  assert.equal(receipt.steps.signups.status, "waiting");
 });
 
 test("keys that are already there are respected", async (t) => {
@@ -266,7 +286,7 @@ test("keys that are already there are respected", async (t) => {
   );
   const mine = `cm_test_rk_${"m".repeat(43)}`;
   const kept = await run(`A=1\nCOMMISH_REFERRALS_KEY="${mine}"`);
-  assert.equal(kept.code, 0);
+  assert.equal(kept.code, added);
   assert(server.state.keys.has(mine));
   assert.match(
     kept.app.read(".env.local"),
@@ -362,7 +382,7 @@ test("on a terminal, Enter opens the page and the colours stay optional", async 
   const server = await serve(t, { approve: "by_hand" });
   const stdin = Object.assign(new EventEmitter(), { isTTY: true, pause() {} });
   const opened = [];
-  const run = add(app, server, [], {
+  const run = add(app, server, ["--wait", "4"], {
     stdin,
     stdout: { isTTY: true, columns: 80 },
     env: { TERM: "xterm" },
@@ -375,7 +395,7 @@ test("on a terminal, Enter opens the page and the colours stay optional", async 
   while (!stdin.listenerCount("data")) await new Promise((resolve) => setTimeout(resolve, 20));
   stdin.emit("data", "\n");
   const { code, text } = await run;
-  assert.equal(code, 0);
+  assert.equal(code, added);
   assert.equal(opened.length, 1);
   assert.equal(stdin.listenerCount("data"), 0);
   assert.match(text, /Press Enter to open this page/);

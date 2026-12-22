@@ -601,6 +601,70 @@ void claim.data?.attributionId;
   reversal is a 409 `refund_already_reversed`; refunds that came from Stripe
   events are a 422 `refund_not_reversible`.
 
+## Add referrals to a Next.js app
+
+```sh
+npx commish add referrals --plan
+```
+
+This shows what the command would add to a Next.js App Router project (15.1 or
+later): a card where each customer finds their link, the page a friend opens, and
+one line each where your app signs people up, starts a subscription's Checkout and
+verifies Stripe's events. Without `--plan` it asks for approval in your browser,
+adds them, and stays until your first Test referral has gone from the link to the
+reward. It changes only code your app folder runs, and in code it doesn't recognise
+it changes nothing and prints the lines to add. To see whether Stripe's events
+arrive, it has the Stripe CLI create up to three test customers.
+
+The files are yours. They call `@commish/sdk/referrals` on your server with
+`COMMISH_REFERRALS_KEY`. What they send Commish:
+
+- the ID and the name of anyone who opens the card, because it makes their link
+  then. A name with an “@” in it is left out.
+- that a link was opened, by its code.
+- a friend's ID, and the ID and time of each invoice they pay or get back. Their
+  name stays in your app unless they open the card themselves.
+- never an email address, unless your app uses one as the ID.
+
+`commish add referrals --help` lists the options and exit codes.
+
+### Limits
+
+- A payment or refund is reported after your webhook has answered, and a report that
+  fails is tried again right there. If every try fails it is lost, and your log names the
+  event. If your host stops it first, nothing is logged. A lost payment leaves the customer without their reward
+  until the friend's next invoice is paid, which then counts instead. A lost refund
+  leaves the reward in place. Sending the event again from Stripe reports either.
+- A sign-up that can't be reported is reported at that friend's Checkout instead. If
+  Commish can't be reached then either, the friend isn't counted.
+- Whether a friend paid with the card of the customer who shared isn't checked. Every
+  payment is reported as “not the same card”.
+- A friend's free month is only for a first subscription, and Stripe has to confirm
+  it: `withReferral` needs your Stripe client as its second argument, and looks the
+  friend up with `subscriptions.list` and `subscriptions.search`. When it can't, the
+  friend gets no free month, your log says so, and their payment still counts. Stripe
+  doesn't offer search to businesses in India, and it can take a minute to find a new
+  subscription, so two checkouts opened within about a minute can both get the month.
+- Checkout waits for Commish for a second and a half at most, or three seconds when a
+  cookie says the person came from a link. After an outage it doesn't ask for 30
+  seconds. A friend who checks out then gets no free month, but their payment counts:
+  until Commish answers again, every signed-in person's ID goes in their subscription's
+  metadata. For someone nobody sent, your log later says so, and there's nothing to do.
+- A Checkout that passes an `idempotencyKey` isn't changed, because the fields can differ
+  between two clicks. The command prints what to add. Make a new key for each click then.
+
+### Permissions of a restricted Stripe key
+
+A secret key needs nothing more. A restricted key needs these, besides what your
+Checkout already uses. With an older Stripe client that has no `invoicePayments`, it
+also needs to read Charges.
+
+| Permission | Access | For |
+| --- | --- | --- |
+| Subscriptions | Read | Confirming a first subscription |
+| Invoices | Read | Finding which payment a refund belongs to |
+| Subscriptions | Write, in Test only | Letting the command end the free month early |
+
 ## Webhook verification and processing
 
 The envelope is `{ id, type, mode, createdAt, data }`. Payload subject fields are

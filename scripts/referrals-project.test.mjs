@@ -30,7 +30,6 @@ test("a common app is recognised whole", (t) => {
   const { project, plan } = planFor(referralsApp(t));
   assert.equal(plan.appName, "Driftnote");
   assert.equal(project.signUpPath, "/sign-up");
-  assert.equal(project.startCommand, "pnpm dev");
   assert.deepEqual(files(plan), [
     ".env.local",
     "app/settings/page.tsx",
@@ -61,7 +60,6 @@ test("src, JavaScript, route groups, Clerk and an older theme are recognised too
   });
   const { project, plan } = planFor(app, { name: "  Mina’s   notes " });
   assert.equal(plan.appName, "Mina’s notes");
-  assert.equal(project.startCommand, "npm run dev");
   assert.equal(project.signUpPath, "/");
   assert.equal(project.colours, "numbers");
   assert.deepEqual(files(plan), [
