@@ -214,7 +214,7 @@ export function inspectPackageManifest(pkg, manifest, has) {
   assert.deepEqual(manifest.bin, bin, "bin does not match the package entry point");
   assert.deepEqual(
     [...(manifest.files ?? [])].sort(),
-    [...(pkg === "next" ? ["guides"] : []), "dist", "README.md", "LICENSE", "bin"].sort(),
+    [pkg === "next" ? "guides" : "templates", "dist", "README.md", "LICENSE", "bin"].sort(),
     "unsupported files list",
   );
   return { targets: [...targets, ...Object.values(bin)] };

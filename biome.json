@@ -41,6 +41,16 @@
   },
   "overrides": [
     {
+      "includes": ["packages/sdk/templates/*.css"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDescendingSpecificity": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": ["scripts/publication-workflow.test.mjs"],
       "linter": {
         "rules": {
