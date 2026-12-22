@@ -24,6 +24,7 @@ const run = (root, args) =>
 const commands = [
   "init",
   "setup",
+  "add",
   "verify",
   "agent",
   "api",

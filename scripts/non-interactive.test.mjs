@@ -23,13 +23,14 @@ function directory(t) {
   return root;
 }
 
-test("no command reads the terminal, so there is nothing for --non-interactive to switch off", () => {
+test("only add listens to the terminal, for Enter, which --non-interactive switches off", () => {
   const sources = [
     ...readdirSync(bin).map((name) => join(bin, name)),
     fileURLToPath(new URL("../launcher/bin/commish.mjs", import.meta.url)),
   ].filter((path) => path.endsWith(".mjs"));
   assert(sources.length > 20);
-  for (const path of sources)
+  // scripts/referrals-add.test.mjs checks when that one listens.
+  for (const path of sources.filter((path) => !path.endsWith("/add-command.mjs")))
     assert.doesNotMatch(
       readFileSync(path, "utf8"),
       /node:readline|node:tty|process\.stdin|\.question\(|\bprompt\(/,
@@ -247,7 +248,7 @@ test("verify and init accept the flag, and verify names the variables that are n
     assert.equal(
       JSON.parse(result.stdout).setupGuide?.output.prompts ??
         JSON.parse(result.stdout).setup.output.prompts,
-      "none; --non-interactive is accepted by every command",
+      "none; commish add opens its link on Enter, which --non-interactive switches off; every command accepts the flag",
     );
   }
   assert.equal(run(["--help", "--non-interactive"]).status, 0);

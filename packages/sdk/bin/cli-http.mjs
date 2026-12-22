@@ -9,7 +9,7 @@ export class CliError extends Error {
 export const fail = (code) => {
   throw new CliError(code);
 };
-// The CLI never prompts on the terminal, with or without --non-interactive: a
+// The CLI never asks for input on the terminal, with or without --non-interactive: a
 // required input that was not supplied fails here, named in the form it is
 // supplied. Names are fixed text; no supplied value reaches the error.
 export const missingInput = (missing, code = "missing_input") => {
@@ -89,6 +89,7 @@ const safeCodes = new Set([
   "challenge_mismatch",
   "origin_not_public",
   "busy",
+  "setup_conflict",
 ]);
 export async function requestJson(url, init, fetcher = fetch) {
   let response;
