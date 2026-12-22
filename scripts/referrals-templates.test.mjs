@@ -105,7 +105,7 @@ test("the words promise what each kind of reward really brings", async (t) => {
     say("months", 2, 3),
     "Your friend’s first 2 months are free. Yours come off your next bills, 30 days after they pay.",
   );
-  assert.equal(say("dollars", 10, 20), `Theirs comes off their first payment. ${bill}`);
+  assert.equal(say("dollars", 10, 20), `Theirs comes off their bill. ${bill}`);
   assert.equal(
     say("credits", 100, 500),
     "Your friend gets 100 credits when they join. 30 days after they pay, you get 500 credits.",

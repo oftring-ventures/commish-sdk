@@ -22,6 +22,8 @@ export function stripeAccount() {
     prices: new Map(),
     disputes: [],
     notes: [],
+    coupons: new Map(),
+    discounts: new Map(),
     /** Answers kept by idempotency key, as Stripe does for a day. */
     answers: new Map(),
     asked: [],
@@ -122,7 +124,10 @@ export function stripeAccount() {
   const totalOf = (lines) =>
     lines.reduce(
       (sum, { amount, discount_amounts, taxes }) =>
-        sum + amount - (discount_amounts[0]?.amount ?? 0) + (taxes[0]?.amount ?? 0),
+        sum +
+        amount -
+        discount_amounts.reduce((off, one) => off + one.amount, 0) +
+        (taxes[0]?.amount ?? 0),
       0,
     );
   /** The regular lines of a subscription as it is now. */
@@ -138,7 +143,7 @@ export function stripeAccount() {
    * A paid invoice for the subscription as it is now, with the charge that paid it. A
    * card of null was no card at all. `amount` is what was charged when that differs:
    * the rest was off, or came from `credit`. `lines` stand in for the regular ones. `at`
-   * is when it was paid, in seconds.
+   * is when it was paid, in seconds, and `coupons` are pairs of an ID and what it took off.
    */
   function pay(
     subscription,
@@ -148,6 +153,7 @@ export function stripeAccount() {
       credit = 0,
       lines = linesOf(subscription),
       at = 1_800_000_000 + count,
+      coupons = [],
       ...more
     } = {},
   ) {
@@ -157,10 +163,22 @@ export function stripeAccount() {
       lines[0].amount = Math.max(amount, lines[0].amount);
       lines[0].discount_amounts = [{ amount: lines[0].amount - amount }];
     }
+    const discounts = coupons.map(([coupon, off]) => {
+      const discount = { id: id("di"), object: "discount", source: { type: "coupon", coupon } };
+      state.discounts.set(discount.id, discount);
+      return { amount: off, discount: discount.id };
+    });
+    if (discounts.length) {
+      const [{ amount: full, discount_amounts, taxes }] = lines;
+      discount_amounts.push(...discounts);
+      const left = discount_amounts.reduce((sum, one) => sum - one.amount, full);
+      if (taxes.length) taxes[0].amount = Math.round((left * (subscription.taxed ?? 0)) / 100);
+    }
     const bill = billOf(subscription, lines);
     const invoice = {
       id: id("in"),
       ...bill,
+      total_discount_amounts: discounts,
       status: "paid",
       amount_paid: bill.total - credit,
       customer: subscription.customer,
@@ -250,6 +268,13 @@ export function stripeAccount() {
         })),
       };
     };
+    const whole = ({ amount, discount }) => {
+      const { source, ...rest } = state.discounts.get(discount);
+      return {
+        amount,
+        discount: older ? { ...rest, coupon: { id: source.coupon } } : { ...rest, source },
+      };
+    };
     const bill = (invoice) =>
       older
         ? {
@@ -319,6 +344,13 @@ export function stripeAccount() {
             query,
           ),
         ),
+      coupons: {
+        retrieve: method("coupons.retrieve", (key) => known(state.coupons, key, "coupon")),
+        create: method("coupons.create", (params) => {
+          if (state.coupons.has(params.id)) throw refused("resource_already_exists", "exists");
+          state.coupons.set(params.id, { ...params, object: "coupon", valid: true });
+          return state.coupons.get(params.id);
+        }),
       },
       disputes: {
         list: method("disputes.list", (query) =>
@@ -362,7 +394,15 @@ export function stripeAccount() {
                   status === query.status &&
                   parent.subscription_details.subscription === query.subscription,
               )
-              .map(bill),
+              .map(bill)
+              .map((invoice) =>
+                query.expand?.includes("data.total_discount_amounts.discount")
+                  ? {
+                      ...invoice,
+                      total_discount_amounts: invoice.total_discount_amounts.map(whole),
+                    }
+                  : invoice,
+              ),
             query,
           ),
         ),

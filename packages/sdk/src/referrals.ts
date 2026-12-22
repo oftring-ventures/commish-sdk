@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { creditFriend, DOLLARS_METADATA, dollarsAtCheckout } from "./referral-dollars.js";
 import {
   checkedGift,
   firstPaidInvoice,
@@ -153,12 +154,29 @@ function addMonths(from: number, months: number): number {
   date.setUTCDate(Math.min(day, last));
   return date.getTime();
 }
-/** The friend a subscription's metadata names, in current and older invoice shapes. */
-function invoiceFriend(invoice: Fields): string | null {
-  const details =
-    fields(invoice.parent).subscription_details ?? invoice.subscription_details ?? undefined;
-  const friend = fields(fields(details).metadata)[FRIEND_METADATA];
+/** The metadata of an invoice's subscription, in current and older invoice shapes. */
+const invoiceMetadata = (invoice: Fields): Fields =>
+  fields(
+    fields(fields(invoice.parent).subscription_details ?? invoice.subscription_details).metadata,
+  );
+function friendIn(metadata: Fields): string | null {
+  const friend = metadata[FRIEND_METADATA];
   return typeof friend === "string" && idPattern.test(friend) ? friend : null;
+}
+const invoiceFriend = (invoice: Fields) => friendIn(invoiceMetadata(invoice));
+/** The credit a friend still gets, when an event is about a subscription that says so. */
+function promisedDollars(type: unknown, object: Fields) {
+  const paid = type === "invoice.paid" || type === "invoice.payment_succeeded";
+  const runs =
+    String(type).startsWith("customer.subscription.") &&
+    (object.status === "active" || object.status === "trialing");
+  if (!paid && !runs) return null;
+  const metadata = paid ? invoiceMetadata(object) : fields(object.metadata);
+  const [friendId, customer] = [friendIn(metadata), idOf(object.customer)];
+  const dollars = Number(metadata[DOLLARS_METADATA]);
+  return friendId && customer && Number.isSafeInteger(dollars) && dollars > 0
+    ? { friendId, customer, dollars }
+    : null;
 }
 
 /** Rewards that wait for something the developer can change. Others wait for the customer. */
@@ -173,6 +191,8 @@ export class Referrals {
   private lastGifts = { stripe: Number.NEGATIVE_INFINITY, own: Number.NEGATIVE_INFINITY };
   private pausedUntil = 0;
   private saidClientIsMissing = false;
+  /** Friends whose dollars are known to be there, so later events don't look again. */
+  private readonly credited = new Set<string>();
 
   constructor(private readonly options: ReferralsOptions = {}) {}
 
@@ -340,15 +360,17 @@ export class Referrals {
 
   /**
    * The Checkout Session fields for a subscription, with what a referred friend
-   * needs added: metadata that names them, and their free months as a trial. Fields
-   * the app set stay. A trial of the app's own comes first and the free months
+   * needs added: metadata that names them, and their free months as a trial or their
+   * dollars as a coupon. Fields the app set stay, but Stripe takes no promotion codes
+   * beside a coupon. Where a coupon can't take the dollars off, the metadata says that
+   * they become credit once the subscription is there. A trial of the app's own comes first and the free months
    * follow it. Anyone Commish says isn't a friend gets back exactly what was passed in.
    * Never throws.
    *
-   * The months are for a first subscription only, so they need the app's Stripe
-   * client to confirm it. Commish is asked once, for a second and a half at most, and
+   * Both are for a first subscription only, so they need the app's Stripe client to
+   * confirm it. Commish is asked once, for a second and a half at most, and
    * not at all for thirty seconds after it couldn't answer. Without an answer the
-   * metadata is added for anyone, so that a friend's payment still counts, and no month.
+   * metadata is added for anyone, so that a friend's payment still counts, and no reward.
    *
    * `joining` sends a join that didn't get through at sign-up, with that same question.
    * With its cookie there are two tries, within three seconds. `done` is called
@@ -388,6 +410,8 @@ export class Referrals {
       if (!idPattern.test(userId)) return unchanged;
     }
     const data = fields(given.subscription_data);
+    const { allow_promotion_codes: _, ...plain } = given;
+    let offer = given;
     const next: Fields = {
       ...data,
       metadata: { [FRIEND_METADATA]: userId, ...fields(data.metadata) },
@@ -404,11 +428,30 @@ export class Referrals {
         this.report("A friend’s free month was left out", error);
       }
     else if (reward?.kind === "dollars")
-      this.report(
-        "A friend’s dollars off were left out of checkout",
-        new ReferralsError("dollars"),
-      );
-    return { ...given, subscription_data: next } as CheckoutFields<T>;
+      try {
+        // Stripe takes one discount for a checkout, and the app's own comes first.
+        if (Array.isArray(given.discounts) ? given.discounts.length : given.discounts)
+          throw new ReferralsError("app_has_discounts");
+        const reader = stripe as StripeReader | undefined;
+        const [first, { coupon, error }] = await Promise.all([
+          isFirstSubscription(userId, idOf(given.customer), reader),
+          dollarsAtCheckout(reward.friendAmount, given, reader),
+        ]);
+        if (first && coupon) offer = { ...plain, discounts: [{ coupon }] };
+        else if (first)
+          next.metadata = {
+            [DOLLARS_METADATA]: String(reward.friendAmount),
+            ...fields(next.metadata),
+          };
+        if (first && error)
+          this.report(
+            "A friend’s coupon couldn’t be used. They get their dollars as credit after this checkout",
+            error,
+          );
+      } catch (error) {
+        this.report("A friend’s dollars off were left out of checkout", error);
+      }
+    return { ...offer, subscription_data: next } as CheckoutFields<T>;
   }
 
   private async friendAtCheckout(
@@ -464,6 +507,7 @@ export class Referrals {
     } catch (error) {
       this.report("A Stripe event wasn’t reported. Resend it in Stripe", error, eventId);
     }
+    await this.creditFriend(type, fields(fields(data).object), stripe, eventId);
     await check;
     if (!stripe && !this.saidClientIsMissing) {
       this.saidClientIsMissing = true;
@@ -543,6 +587,29 @@ export class Referrals {
         giftId,
       ),
     );
+  }
+
+  /** Gives a friend the dollars their checkout couldn't take off. */
+  private async creditFriend(type: unknown, object: Fields, stripe: unknown, eventId?: string) {
+    const promised = promisedDollars(type, object);
+    if (!promised || this.credited.has(promised.friendId)) return;
+    try {
+      const reader = stripe as StripeReader | undefined;
+      const given = await within(creditFriend(promised, reader, this.options.findPerson), 15_000);
+      if (given.status === "later") throw new ReferralsError(given.reason);
+      this.credited.add(promised.friendId);
+      // The oldest one goes. Forgetting only costs a look at their balance.
+      for (const oldest of this.credited)
+        if (this.credited.size > 1000) this.credited.delete(oldest);
+        else break;
+    } catch (error) {
+      this.report(
+        "A friend’s dollars weren’t credited. It’s tried again at the next event of their subscription",
+        error,
+        eventId,
+        "app_unavailable",
+      );
+    }
   }
 
   /** Looks for a friend's payment that was never reported, by the name in its metadata. */

@@ -92,7 +92,7 @@ async function paymentOf(
  * Whether one of these customers already has this credit. Stripe forgets an idempotency
  * key after a day, and a gift can be handed out again much later.
  */
-async function alreadyGiven(giftId: string, customers: string[], stripe: StripeReader) {
+export async function alreadyGiven(giftId: string, customers: string[], stripe: StripeReader) {
   for (const customer of customers) {
     const entries = allOf("balance_transactions", (page) =>
       part(stripe, "customers").listBalanceTransactions(customer, page),
@@ -105,7 +105,7 @@ async function alreadyGiven(giftId: string, customers: string[], stripe: StripeR
 }
 
 /** The credit these dollars are to this customer, or why it has to wait. */
-async function dollarsFor(
+export async function dollarsFor(
   dollars: number,
   customer: string,
   stripe: StripeReader,
@@ -133,6 +133,26 @@ async function monthsFor(
   return later(
     "no_subscription",
     "A reward in months is waiting until the first invoice the customer paid is 30 days old",
+  );
+}
+
+/** Puts credit on a customer's balance, with the ID that finds it again. */
+export async function giveCredit(
+  customer: string,
+  { amount, currency }: Credit,
+  { id, what, why }: { id: string; what: string; why: string },
+  stripe: StripeReader,
+): Promise<void> {
+  await part(stripe, "customers").createBalanceTransaction(
+    customer,
+    {
+      // Below zero is money the customer has to spend.
+      amount: -amount,
+      currency,
+      description: `Referral reward: ${what}`,
+      metadata: { [GIFT_METADATA]: id, commish_reward: `${what} for ${why}` },
+    } as never,
+    { idempotencyKey: `commish_gift_${id}` } as never,
   );
 }
 
@@ -194,17 +214,7 @@ export async function giveGift(
       : await monthsFor(amount, customer, { friendPaid, live }, client());
   if ("status" in credit) return credit;
   const what = kind === "dollars" ? `$${amount}` : `${amount} ${amount === 1 ? "month" : "months"}`;
-  await part(client(), "customers").createBalanceTransaction(
-    customer,
-    {
-      // Below zero is money the customer has to spend.
-      amount: -credit.amount,
-      currency: credit.currency,
-      description: `Referral reward: ${what}`,
-      metadata: { [GIFT_METADATA]: giftId, commish_reward: `${what} for bringing a friend` },
-    } as never,
-    { idempotencyKey: `commish_gift_${giftId}` } as never,
-  );
+  await giveCredit(customer, credit, { id: giftId, what, why: "bringing a friend" }, client());
   return { status: "given" };
 }
 

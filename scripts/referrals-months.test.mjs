@@ -255,13 +255,17 @@ const now = () => Math.floor(Date.now() / 1000);
  * Mina paid these invoices, each so many days ago, and Omar paid 40 days ago. Asks for
  * her month with a live key unless `test`, and returns what was answered and credited.
  */
-async function after(t, invoices, { test = false, today, older, change = () => {} } = {}) {
+async function after(
+  t,
+  invoices,
+  { test = false, today, taxed = 0, older, change = () => {} } = {},
+) {
   const one = await earned(t, reward("months"), { older });
   const { account, mine } = one;
   const friend = now() - 40 * 86_400;
   one.invoice.status_transitions.paid_at = friend;
   account.chargeOf(one.invoice.id).created = friend;
-  const plan = one.subscribes({ items: [account.item(0)] }, null);
+  const plan = one.subscribes({ items: [account.item(0)], taxed }, null);
   const [item] = plan.items.data;
   for (const [days, amount, then, more] of invoices) {
     item.amount = amount;
@@ -405,6 +409,27 @@ test("a month is the cheapest one since the friend paid", async (t) => {
         const { answer, given, logs } = await after(t, invoices, { ...more, older, test });
         assert.deepEqual([answer, given], [{ status: "given" }, credit], `${what} ${logs}`);
       }
+});
+
+test("a customer who was a friend first gets a whole month, coupon or not", async (t) => {
+  const friend = ["commish_friend_10_usd", 1000];
+  for (const [coupons, amount, credit, more] of [
+    [[friend], 1900, 1900],
+    [[friend], 2000, 2400, { taxed: 20 }],
+    // Any other coupon made that month cheaper for them, one with a like name too.
+    [[["SPRING", 1000]], 1900, 900],
+    [[["commish_friend_10_usd_2", 1000]], 1900, 900],
+    [[["my_commish_friend_10_usd", 1000]], 1900, 900],
+    [[["SPRING", 300], friend], 1900, 1600],
+    // It took all of it off, so that wasn’t a payment.
+    [[["commish_friend_19_usd", 1900]], 1900, 1900, { before: [[70, 1900]] }],
+  ])
+    for (const older of [false, true]) {
+      const { before = [], ...rest } = more ?? {};
+      const invoices = [...before, [45, amount, null, { coupons }], [15, amount]];
+      const { answer, given, logs } = await after(t, invoices, { ...rest, older });
+      assert.deepEqual([answer, given], [{ status: "given" }, credit], `${coupons} ${logs}`);
+    }
 });
 
 test("someone new waits until their first paid invoice is 30 days old, except in Test", async (t) => {

@@ -5,6 +5,7 @@ import {
   type Fields,
   fields,
   idOf,
+  isFriendDiscount,
   moneyOf,
   paidAt,
   part,
@@ -28,14 +29,20 @@ function monthsOf(item: unknown): number | null {
   const count = interval_count ?? 1;
   return one && typeof count === "number" && count > 0 ? one * count : null;
 }
-/** What a line of an invoice costs, after discounts and with the tax on top of it. */
-function lineTotal(line: Fields): number {
-  const amounts = (value: unknown) => (Array.isArray(value) ? value : []).map(fields);
-  const sum = (items: Fields[]) => items.reduce((all, { amount }) => all + Number(amount), 0);
+const amounts = (value: unknown) => (Array.isArray(value) ? value : []).map(fields);
+const sum = (items: Fields[]) => items.reduce((all, { amount }) => all + Number(amount), 0);
+/**
+ * What a line of an invoice costs, after discounts and with the tax on top of it. Those in
+ * `addBack` are undone, with their part of the tax.
+ */
+function lineTotal(line: Fields, addBack: Set<string | null> = new Set()): number {
   const tax = amounts(line.taxes ?? line.tax_amounts).filter(({ tax_behavior, inclusive }) =>
     tax_behavior === undefined ? inclusive === false : tax_behavior === "exclusive",
   );
-  return Number(line.amount) - sum(amounts(line.discount_amounts)) + sum(tax);
+  const discounts = amounts(line.discount_amounts);
+  const net = Number(line.amount) - sum(discounts);
+  const back = sum(discounts.filter(({ discount }) => addBack.has(idOf(discount))));
+  return net + sum(tax) + back * (net > 0 ? 1 + sum(tax) / net : 1);
 }
 /** The item of a subscription a line bills for a whole period, or null for anything else. */
 function regularItem(line: Fields): string | null {
@@ -126,11 +133,15 @@ async function costOn(invoice: Fields, prices: Prices, stripe: StripeReader): Pr
     prices,
     stripe,
   );
+  // Someone who was a friend first had dollars off once. Their months don't cost less.
+  const friends = amounts(invoice.total_discount_amounts)
+    .filter(({ discount }) => isFriendDiscount(discount))
+    .map(({ discount }) => idOf(discount));
   let cost = 0;
   for (const { line, price } of regular) {
     const known = typeof price === "string" ? prices.get(price) : price;
     const count = monthsOf(known ? { price: known } : line);
-    if (count) cost += lineTotal(line) / count;
+    if (count) cost += lineTotal(line, new Set(friends)) / count;
   }
   return cost;
 }
@@ -191,7 +202,11 @@ async function leastPaid(
 ): Promise<Cost | "too_new" | null> {
   const { list } = stripe.invoices;
   if (!list) throw new ReferralsError("stripe_client_required");
-  const of = { subscription: idOf(subscription), status: "paid" };
+  const of = {
+    subscription: idOf(subscription),
+    status: "paid",
+    expand: ["data.total_discount_amounts.discount"],
+  };
   const invoices: Fields[] = [];
   for await (const invoice of allOf("invoices", (page) =>
     list.call(stripe.invoices, { ...of, ...(page as Fields) } as never),

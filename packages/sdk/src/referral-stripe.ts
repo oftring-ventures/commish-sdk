@@ -21,6 +21,7 @@ export type StripeReader = {
   prices?: { retrieve(id: string): Promise<unknown> };
   creditNotes?: { list(params: never): Listed };
   disputes?: { list(params: never): Listed };
+  coupons?: { retrieve(id: string): Promise<unknown>; create(params: never): Promise<unknown> };
   invoicePayments?: { list(params: never): Listed };
   paymentIntents?: { retrieve(id: string, params: never): Promise<unknown> };
   subscriptions?: { list(params: never): Listed; search?(params: never): Listed };
@@ -216,6 +217,15 @@ export async function moneyOf(
   if (found.includes("lost")) return "returned";
   return found.every((status) => settled.includes(String(status))) ? "kept" : "disputed";
 }
+/** The ID of the coupon that takes this many dollars off for a friend. */
+export const friendCoupon = (dollars: number) => `commish_friend_${dollars}_usd`;
+const friendCoupons = /^commish_friend_[1-9]\d*_usd$/;
+/** Whether a discount, as Stripe shows it in newer and older versions, is such a coupon. */
+export const isFriendDiscount = (discount: unknown) => {
+  const { source, coupon } = fields(discount);
+  return friendCoupons.test(idOf(fields(source).coupon ?? coupon) ?? "");
+};
+
 /** When an invoice was paid, in seconds. */
 export const paidAt = (invoice: Fields) =>
   Number(fields(invoice.status_transitions).paid_at ?? invoice.created);
