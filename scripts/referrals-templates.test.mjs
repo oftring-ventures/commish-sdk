@@ -23,6 +23,15 @@ const apps = [
     auth: { kind: "supabase", path: "utils/supabase/server.ts" },
     colours: "numbers",
   },
+  {
+    code: "",
+    app: "app",
+    auth: {
+      kind: "supabase",
+      path: "lib/supabase/server.ts",
+      admin: { url: "NEXT_PUBLIC_SUPABASE_URL", key: "SUPABASE_SECRET_KEY" },
+    },
+  },
   { code: "src/", app: "src/app", auth: null, ownPage: true },
 ];
 const render = (options) =>
@@ -44,7 +53,7 @@ test("every kind of app gets complete files that name themselves", () => {
 
 test("an app’s name can’t break out of its string", () => {
   const appName = `"; process.exit(1); //$& </script>`;
-  const [{ body }] = render({ ...apps[3], appName });
+  const [{ body }] = render({ ...apps[4], appName });
   const found = /export const appName = (.*);\n/.exec(body)[1];
   assert.equal(JSON.parse(found.startsWith("'") ? found.slice(1, -1) : found), appName);
 });
@@ -93,11 +102,11 @@ test("the TypeScript files pass a strict project’s own check", (t) => {
     if (app.auth?.kind === "better-auth")
       write(
         `app-${index}/lib/auth.ts`,
-        `export declare const auth: { api: { getSession(input: { headers: Headers }): Promise<{ user: ${user} } | null> } };\n`,
+        `export declare const auth: { api: { getSession(input: { headers: Headers }): Promise<{ user: ${user} } | null> }; $context: Promise<{ internalAdapter: { findUserById(id: string): Promise<(${user} & { email: string }) | null> } }> };\n`,
       );
     if (app.auth?.kind === "supabase")
       write(
-        `app-${index}/utils/supabase/server.ts`,
+        `app-${index}/${app.auth.path}`,
         "export declare function createClient(): Promise<{ auth: { getUser(): Promise<{ data: { user: null | { id: string; created_at: string; user_metadata: Record<string, any> } } }> } }>;\n",
       );
   }
@@ -105,7 +114,12 @@ test("the TypeScript files pass a strict project’s own check", (t) => {
     "ambient.d.ts",
     `declare module "*.module.css" { const styles: Record<string, string>; export default styles; }
 declare module "@clerk/nextjs" { export function useAuth(): { userId: string | null | undefined }; }
-declare module "@clerk/nextjs/server" { export function currentUser(): Promise<null | { id: string; fullName: string | null; createdAt: number }>; }\n`,
+declare module "@clerk/nextjs/server" { export function currentUser(): Promise<null | { id: string; fullName: string | null; createdAt: number }>;
+  type User = { primaryEmailAddressId: string | null; emailAddresses: { id: string; emailAddress: string }[] };
+  export function clerkClient(): Promise<{ users: { getUser(id: string): Promise<User> } }>; }
+declare module "@supabase/supabase-js" {
+  type Answer = { data: { user: { email?: string } }; error: null } | { data: { user: null }; error: Error };
+  export function createClient(url: string, key: string, options: object): { auth: { admin: { getUserById(id: string): Promise<Answer> } } }; }\n`,
   );
   // The edits the command makes keep the types of the code around them.
   write(
@@ -247,6 +261,72 @@ const paid = {
     },
   },
 };
+
+test("each kind of app looks someone up in Stripe’s terms, with nobody signed in", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "commish-referrals-people-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const users = {
+    mina: {
+      email: "mina@example.com",
+      stripeCustomerId: "cus_mina",
+      primaryEmailAddressId: "second",
+      emailAddresses: [
+        { id: "first", emailAddress: "old@example.com" },
+        { id: "second", emailAddress: "mina@example.com" },
+      ],
+    },
+    omar: { email: "omar@example.com", primaryEmailAddressId: null, emailAddresses: [] },
+  };
+  globalThis.peopleStub = {
+    users,
+    byId: async (id) => users[id] ?? null,
+    auth: {
+      $context: Promise.resolve({ internalAdapter: { findUserById: async (id) => users[id] } }),
+    },
+    createClient: (url, key) => {
+      if (!url || !key) throw new Error("supabaseKey is required.");
+      const getUserById = async (id) =>
+        users[id]
+          ? { data: { user: users[id] }, error: null }
+          : { data: { user: null }, error: new Error("not found") };
+      return { auth: { admin: { getUserById } } };
+    },
+  };
+  t.after(() => delete globalThis.peopleStub);
+  writeFileSync(
+    join(root, "stubs.mjs"),
+    `const { auth, byId, createClient } = globalThis.peopleStub;
+const none = () => {};
+export { auth, createClient };
+export const clerkClient = async () => ({ users: { getUser: byId } });
+export const cookies = none, headers = none, after = none, currentUser = none;
+export const createReferrals = none, REFERRAL_COOKIE = "", REFERRAL_COOKIE_SECONDS = 0;`,
+  );
+  const lookup = async (index) => {
+    const [{ body }] = render({ ...apps[index], typescript: false });
+    const file = join(root, `${index}.mjs`);
+    writeFileSync(file, body.replace(/ from "[^"]+";/g, ' from "./stubs.mjs";'));
+    return (await import(pathToFileURL(file).href)).personInStripe;
+  };
+  const betterAuth = await lookup(0);
+  assert.deepEqual(await betterAuth("mina"), { customerId: "cus_mina", email: "mina@example.com" });
+  assert.deepEqual(await betterAuth("omar"), { customerId: null, email: "omar@example.com" });
+  assert.equal(await betterAuth("gone"), null);
+  const clerk = await lookup(1);
+  assert.deepEqual(await clerk("mina"), { email: "mina@example.com" });
+  assert.deepEqual(await clerk("omar"), { email: null });
+  // Without a secret key, Supabase tells nobody who someone is.
+  assert.equal(await (await lookup(2))("mina"), null);
+  const supabase = await lookup(3);
+  await assert.rejects(supabase("mina"), /supabaseKey is required/);
+  const before = { ...process.env };
+  t.after(() => {
+    process.env = before;
+  });
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "http://x", SUPABASE_SECRET_KEY: "k" });
+  assert.deepEqual(await supabase("mina"), { email: "mina@example.com" });
+  await assert.rejects(supabase("gone"), /not found/);
+});
 
 test("a webhook answers first, and the payment is reported after its response", async (t) => {
   const { referrals, next, server } = await app(t);

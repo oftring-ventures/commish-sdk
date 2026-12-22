@@ -129,13 +129,24 @@ export async function startReferralsServer({
       });
       return { status: "joined", reward: state.reward };
     }
+    const asked = /^\/friends\/([A-Za-z0-9._:-]+)$/.exec(path)?.[1];
+    if (asked && method === "GET") {
+      const friend = state.friends.get(asked);
+      if (!friend) return { status: "not_referred" };
+      const owner = [...state.customers].find(([, item]) => item.code === friend.code);
+      return {
+        status: "referred",
+        customerId: owner?.[0] ?? null,
+        rewardOpened: friend.paymentId !== null,
+      };
+    }
     if (method === "POST" && path === "/payments") {
       if (
         !only(body, ["friendId", "paymentId", "paidAt", "sameCard"]) ||
         !id(body.friendId) ||
         !id(body.paymentId) ||
         !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(body.paidAt) ||
-        typeof body.sameCard !== "boolean"
+        ![true, false, null].includes(body.sameCard)
       )
         throw invalid();
       const friend = state.friends.get(body.friendId);
@@ -145,7 +156,12 @@ export async function startReferralsServer({
         friend.paymentId = body.paymentId;
         friend.paidAt = body.paidAt;
         friend.waitsUntil = new Date(Date.parse(body.paidAt) + 30 * 86_400_000).toISOString();
-        friend.status = state.refunds.has(body.paymentId) ? "refunded" : "waiting";
+        friend.sameCard = body.sameCard;
+        friend.status = state.refunds.has(body.paymentId)
+          ? "refunded"
+          : body.sameCard
+            ? "review"
+            : "waiting";
       }
       return {
         status: first ? "recorded" : "already_recorded",

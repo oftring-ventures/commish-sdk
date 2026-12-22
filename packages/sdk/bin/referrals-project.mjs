@@ -359,7 +359,7 @@ export function readProject(root, { name } = {}) {
   const reached = reachedFiles({ paths, manifest, appRoot, source, readText, parse });
   /** Files the app runs that say one of these words. Only these are ever edited. */
   const running = (words) => containing(words).filter(({ path }) => reached.has(path));
-  const auth = readAuth({ dependencies, running, code, paths });
+  const auth = readAuth({ dependencies, running, code, paths, environment: readEnvironment(root) });
   const css = paths
     .filter((path) => path.endsWith(".css") && !path.includes(".module."))
     .some((path) => {
@@ -398,7 +398,15 @@ export function readProject(root, { name } = {}) {
   return project;
 }
 
-function readAuth({ dependencies, running, code, paths }) {
+const supabaseKeys = ["SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY"];
+/** The names of the settings that let a Supabase app look someone up, if it has them. */
+function supabaseAdmin(dependencies, environment) {
+  const saved = (names) => names.find((name) => environment.get(name)?.value);
+  const url = saved(["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL"]);
+  const key = saved(supabaseKeys);
+  return dependencies["@supabase/supabase-js"] && url && key ? { url, key } : null;
+}
+function readAuth({ dependencies, running, code, paths, environment }) {
   if (dependencies["@clerk/nextjs"]) return { kind: "clerk", name: "Clerk" };
   if (dependencies["better-auth"]) {
     const files = running(/\bbetterAuth\b/).filter(({ program }) =>
@@ -417,7 +425,13 @@ function readAuth({ dependencies, running, code, paths }) {
     const path = ["lib", "utils"]
       .flatMap((folder) => ["ts", "js"].map((end) => `${code}${folder}/supabase/server.${end}`))
       .find((item) => paths.includes(item));
-    if (path) return { kind: "supabase", name: "Supabase", path };
+    if (path)
+      return {
+        kind: "supabase",
+        name: "Supabase",
+        path,
+        admin: supabaseAdmin(dependencies, environment),
+      };
   }
   return null;
 }
@@ -515,7 +529,7 @@ export function planReferrals(project) {
     settings?.path ?? files.at(-1).path,
   );
   if (settings?.edit) widget.edits.push(settings.edit);
-  if (!auth && !filledIn(project)) widget.missing.push(byHand.person(project));
+  if (!auth && !filledIn(project, "signedInPerson")) widget.missing.push(byHand.person(project));
 
   const links = step("links", "A link for every customer", `${app}/i/[code]/page.${extension}x`);
 
@@ -578,9 +592,16 @@ export function planReferrals(project) {
     steps: [keys, widget, links, signups, payments],
   };
 }
-function filledIn(project) {
+/** Whether a function of our file that a person has to write is there, and written. */
+function filledIn(project, name) {
   const written = project.paths.includes(project.lib) ? project.source(project.lib) : null;
-  return Boolean(written) && !written.code.includes(fillInMarker);
+  if (!written) return false;
+  const [found] = findAll(
+    written.program,
+    (node) => node.type === "FunctionDeclaration" && node.id?.name === name,
+  );
+  // One that isn't there any more was written another way.
+  return !found || !written.code.slice(found.node.start, found.node.end).includes(fillInMarker);
 }
 /** The one settings page the widget fits in, or null for a page of its own. */
 function settingsPage(project) {

@@ -5,6 +5,7 @@ import {
   REFERRAL_COOKIE,
   REFERRAL_COOKIE_SECONDS,
   type ReferralOpen,
+  type ReferralStripePerson,
 } from "@commish/sdk/referrals";
 import { cookies, headers } from "next/headers";
 import { after } from "next/server";
@@ -15,7 +16,7 @@ export const appName = "__APP_NAME__";
 export const signUpPath = "__SIGN_UP_PATH__";
 
 /** Reads COMMISH_REFERRALS_KEY. Without it, everything here quietly does nothing. */
-export const referrals = createReferrals();
+export const referrals = createReferrals({ findPerson: personInStripe });
 
 export type Person = {
   /** Your own ID for them. Never an email address. */
@@ -31,6 +32,18 @@ export async function signedInPerson(): Promise<Person | null> {
   return null;
 }
 // person:end
+
+// stripe:start
+/**
+ * How Stripe knows one of your people, by your own ID for them: their Stripe customer
+ * ID if you keep it, otherwise their email address. It goes to Stripe, never to Commish.
+ * It runs in your webhook, where nobody is signed in, so read it from your database.
+ */
+export async function personInStripe(_id: string): Promise<ReferralStripePerson | null> {
+  // commish:fill-in  Return { customerId } or { email } for this ID, then delete this line.
+  return null;
+}
+// stripe:end
 
 /**
  * Names for the friends a customer brought, by your own ID for each. Commish never

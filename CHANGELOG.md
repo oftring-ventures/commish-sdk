@@ -15,7 +15,8 @@ together with one version. The format follows [Keep a Changelog](https://keepach
 - `commish add referrals` adds a referral widget to a Next.js App Router project
   (15.1 or later), in Test: files you own, and one line where your app signs people
   up, starts a Checkout and hears from Stripe. `--plan` shows every change first.
-- `@commish/sdk/referrals`, the server helpers those files call.
+- `@commish/sdk/referrals`, the server helpers those files call. A friend who pays with
+  a card of the customer who shared is noticed, and no card detail leaves your app.
 
 ### Security
 

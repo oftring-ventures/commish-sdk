@@ -1,4 +1,19 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import {
+  customersOf,
+  type Fields,
+  fields,
+  idOf,
+  paidWithCardOf,
+  pickCustomer,
+  type ReferralStripePerson,
+  ReferralsError,
+  record,
+  type StripeReader,
+  within,
+} from "./referral-stripe.js";
+
+export { type ReferralStripePerson, ReferralsError };
 
 /** What a friend and the customer who shared each get. Both share one kind. */
 export type ReferralReward = {
@@ -24,6 +39,10 @@ export type ReferralPayment =
 export type ReferralRefund = {
   status: "reward_ended" | "reward_kept" | "no_reward" | "not_referred";
 };
+/** Who brought a friend. `customerId` is null once that customer has been erased. */
+export type ReferredFriend =
+  | { status: "referred"; customerId: string | null; rewardOpened: boolean }
+  | { status: "not_referred" };
 export type ReferralFriend = {
   /** Null once the friend has been erased. */
   friendId: string | null;
@@ -55,6 +74,11 @@ export type ReferralsOptions = {
   /** Includes /api/v1. Defaults to COMMISH_API_URL, then Commish itself. */
   apiUrl?: string;
   fetch?: typeof globalThis.fetch;
+  /**
+   * How Stripe knows someone, by the app's own ID for them. It is asked in a webhook,
+   * where nobody is signed in. What it answers goes to Stripe and never to Commish.
+   */
+  findPerson?: (id: string) => Promise<ReferralStripePerson | null>;
   /** Where the functions that never throw say what went wrong. */
   log?: (message: string) => void;
 };
@@ -80,30 +104,7 @@ export const FRIEND_METADATA = "commish_friend";
 export const REFERRAL_COOKIE = "commish_referral";
 export const REFERRAL_COOKIE_SECONDS = 30 * 24 * 60 * 60;
 
-/** Never carries the key, or anything a server said beyond its error code. */
-export class ReferralsError extends Error {
-  constructor(
-    readonly code: string,
-    readonly status = 0,
-    readonly requestId?: string,
-  ) {
-    super(`Commish referrals: ${code}`);
-    this.name = "ReferralsError";
-  }
-}
-
-// The parts of Stripe this reads, so an app can pass its own client of any version.
-type StripeReader = {
-  invoices: { retrieve(id: string): Promise<unknown> };
-  charges?: { retrieve(id: string): Promise<unknown> };
-  invoicePayments?: { list(params: never): Promise<{ data: unknown[] }> };
-  subscriptions?: {
-    list(params: never): Promise<{ data: unknown[] }>;
-    search?(params: never): Promise<{ data: unknown[] }>;
-  };
-};
 type Limits = { attempts: number; attemptMs: number; totalMs: number };
-type Fields = Record<string, unknown>;
 
 const keyPattern = /^cm_(test|live)_rk_[A-Za-z0-9_-]{32,128}$/;
 const idPattern = /^[A-Za-z0-9._:-]{1,200}$/;
@@ -118,15 +119,6 @@ const twice: Limits = { attempts: 2, attemptMs: 1_500, totalMs: 3_000 };
 /** How long checkouts leave Commish alone after it couldn't answer one. */
 const pauseMs = 30_000;
 const DAY = 86_400_000;
-const record = (value: unknown): value is Fields =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const fields = (value: unknown): Fields => (record(value) ? value : {});
-const idOf = (value: unknown): string | null =>
-  typeof value === "string"
-    ? value
-    : record(value) && typeof value.id === "string"
-      ? value.id
-      : null;
 const validCode = (value: unknown): value is string =>
   typeof value === "string" && value.length >= 3 && value.length <= 40 && codePattern.test(value);
 
@@ -151,34 +143,12 @@ function addMonths(from: number, months: number): number {
   date.setUTCDate(Math.min(day, last));
   return date.getTime();
 }
-async function within<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ReferralsError("timeout")), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** The friend a subscription's metadata names, in current and older invoice shapes. */
 function invoiceFriend(invoice: Fields): string | null {
   const details =
     fields(invoice.parent).subscription_details ?? invoice.subscription_details ?? undefined;
   const friend = fields(fields(details).metadata)[FRIEND_METADATA];
   return typeof friend === "string" && idPattern.test(friend) ? friend : null;
-}
-
-/**
- * Whether the friend paid with the card of the customer who shared. This is the
- * one place that decides it. It compares nothing: every payment reports false.
- */
-function paidWithSameCard(_invoice: Fields): boolean {
-  return false;
 }
 
 export class Referrals {
@@ -242,11 +212,20 @@ export class Referrals {
     );
   }
 
+  /** Whether someone came from a link, and whose it was. */
+  async friend(friendId: string): Promise<ReferredFriend> {
+    return this.request("GET", `/friends/${externalId(friendId)}`, undefined, brisk);
+  }
+
+  /**
+   * `sameCard` says whether the friend paid with a card of the customer who shared.
+   * Null when that couldn't be compared.
+   */
   async payment(input: {
     friendId: string;
     paymentId: string;
     paidAt: Date | string;
-    sameCard: boolean;
+    sameCard: boolean | null;
   }): Promise<ReferralPayment> {
     return this.request("POST", "/payments", {
       friendId: externalId(input.friendId),
@@ -432,7 +411,8 @@ export class Referrals {
   /**
    * Reads one event the app has already verified, and reports a friend's payment
    * or full refund. Pass the app's Stripe client, which a refund needs: Stripe
-   * sends no invoice with it. Never throws, so the webhook still answers.
+   * sends no invoice with it. It also compares the card that paid with the saved cards
+   * of the customer who shared. Never throws, so the webhook still answers.
    *
    * The invoice's ID names the payment, because both events lead to it. What isn't
    * counted is logged with the event's ID, never with an ID of a person.
@@ -447,7 +427,12 @@ export class Referrals {
       const object = fields(fields(data).object);
       let answer: { status: string } | undefined;
       if (type === "invoice.paid" || type === "invoice.payment_succeeded")
-        answer = await this.paidInvoice(object, typeof created === "number" ? created : null);
+        answer = await this.paidInvoice(
+          object,
+          typeof created === "number" ? created : null,
+          stripe as StripeReader | undefined,
+          eventId,
+        );
       else if (type === "charge.refunded" && object.refunded === true)
         answer = await this.refundedCharge(object, stripe as StripeReader | undefined);
       if (answer?.status === "not_referred")
@@ -462,17 +447,57 @@ export class Referrals {
     await check;
   }
 
-  private async paidInvoice(invoice: Fields, created: number | null) {
+  private async paidInvoice(
+    invoice: Fields,
+    created: number | null,
+    stripe: StripeReader | undefined,
+    eventId?: string,
+  ) {
     const friendId = invoiceFriend(invoice);
     const paymentId = idOf(invoice);
     if (!friendId || !paymentId || !(Number(invoice.amount_paid) > 0)) return;
+    const sameCard = await this.sameCard(friendId, invoice, stripe, eventId);
+    if (sameCard === "not_referred") return { status: sameCard };
     const paid = fields(invoice.status_transitions).paid_at ?? created;
     return this.payment({
       friendId,
       paymentId,
       paidAt: new Date(typeof paid === "number" ? paid * 1000 : Date.now()),
-      sameCard: paidWithSameCard(invoice),
+      sameCard,
     });
+  }
+
+  /**
+   * Whether the friend paid with a card of the customer who shared. Anything that goes
+   * wrong is null, so the payment itself is always reported.
+   */
+  private async sameCard(
+    friendId: string,
+    invoice: Fields,
+    stripe: StripeReader | undefined,
+    eventId?: string,
+  ): Promise<boolean | null | "not_referred"> {
+    try {
+      const friend = await this.friend(friendId);
+      if (friend.status === "not_referred") return friend.status;
+      // The first payment decided. An erased customer has no card to compare with.
+      if (friend.rewardOpened || !friend.customerId) return null;
+      return await within(this.compareCards(friend.customerId, invoice, stripe), 8_000);
+    } catch (error) {
+      this.report("A friend’s card wasn’t compared. Their payment still counts", error, eventId);
+      return null;
+    }
+  }
+
+  private async compareCards(
+    customerId: string,
+    invoice: Fields,
+    stripe: StripeReader | undefined,
+  ): Promise<boolean | null> {
+    if (!stripe) throw new ReferralsError("stripe_client_required");
+    const person = await this.options.findPerson?.(customerId);
+    const customer = person && (await pickCustomer(await customersOf(person, stripe), stripe));
+    return customer ? paidWithCardOf(customer, invoice, stripe) : null;
   }
 
   private async refundedCharge(charge: Fields, stripe: StripeReader | undefined) {
@@ -502,7 +527,12 @@ export class Referrals {
   }
 
   private report(what: string, error: unknown, eventId?: string) {
-    const code = error instanceof ReferralsError ? error.code : "stripe_unavailable";
+    const code =
+      error instanceof ReferralsError
+        ? error.code
+        : fields(error).type === "StripePermissionError"
+          ? "stripe_permission_missing"
+          : "stripe_unavailable";
     try {
       (this.options.log ?? console.error)(
         `Commish: ${what} (${[code, eventId].filter(Boolean).join(", ")}).`,
