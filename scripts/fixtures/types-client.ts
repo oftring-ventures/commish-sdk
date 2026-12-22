@@ -8,6 +8,7 @@ import {
   type PublicWebhookDelivery,
   type RefundReversalReceipt,
 } from "@commish/sdk";
+import { createReferrals, type ReferralCustomer } from "@commish/sdk/referrals";
 
 const customer: CustomerIdentifyInput = { externalId: "buyer" };
 const sale: ConversionCreateInput = {
@@ -126,3 +127,18 @@ async function accountPurchases(commish: Commish) {
 }
 void [read, accountPurchases];
 void [Commish, customer, sale];
+
+async function referrals() {
+  const widget = createReferrals({ key: "fixture" });
+  const customer: ReferralCustomer = await widget.customer("buyer");
+  // @ts-expect-error A customer without a link has no code.
+  void customer.code;
+  if (customer.status === "found") void customer.friends.map((friend) => friend.waitsUntil);
+  // Checkout fields keep the type the app gave them.
+  const params: { mode: "subscription"; customer: string } = await widget.checkout("buyer", {
+    mode: "subscription" as const,
+    customer: "cus_fixture",
+  });
+  void params;
+}
+void referrals;

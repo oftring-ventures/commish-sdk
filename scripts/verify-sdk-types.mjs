@@ -29,13 +29,9 @@ export function selectSdkTypes(packed) {
   let kind = null;
   for (const [entry, value] of Object.entries(exports)) {
     if (entry === "./browser" || entry === "./package.json") continue;
-    assert([".", "./webhooks"].includes(entry), "unsupported SDK root tuple");
+    assert([".", "./webhooks", "./referrals"].includes(entry), "unsupported SDK root tuple");
     const stem =
-      entry === "./webhooks"
-        ? "webhooks"
-        : value?.types === "./dist/types.d.ts"
-          ? "types"
-          : "index";
+      entry !== "." ? entry.slice(2) : value?.types === "./dist/types.d.ts" ? "types" : "index";
     assert(
       value &&
         value.browser === null &&

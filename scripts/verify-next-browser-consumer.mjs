@@ -48,6 +48,7 @@ async function probe() {
   for (const name of [
     "@commish/sdk",
     "@commish/sdk/webhooks",
+    "@commish/sdk/referrals",
     "@commish/next",
     "@commish/next/dist/browser.js",
   ])

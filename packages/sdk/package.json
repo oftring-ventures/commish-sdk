@@ -36,6 +36,11 @@
       "browser": null,
       "default": "./dist/webhooks.js"
     },
+    "./referrals": {
+      "types": "./dist/referrals.d.ts",
+      "browser": null,
+      "default": "./dist/referrals.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
