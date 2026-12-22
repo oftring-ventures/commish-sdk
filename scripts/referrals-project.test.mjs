@@ -155,7 +155,8 @@ test("Supabase’s secret key is used by name, and only where the project has on
     });
     const { body } = planFor(app).plan.files[0];
     assert.equal(/process\.env\.(SUPABASE_\w*KEY)/.exec(body)?.[1] ?? null, used);
-    assert.equal(body.includes("commish:fill-in"), !used);
+    const [asked] = /export async function personInStripe[\s\S]*?\n}\n/.exec(body);
+    assert.equal(asked.includes("commish:fill-in"), !used);
     assert.equal(body.includes('"@supabase/supabase-js"'), Boolean(used));
     assert.doesNotMatch(body, /sb_secret_value|ey\.value|undefined__/);
   }

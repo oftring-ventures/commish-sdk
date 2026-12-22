@@ -57,9 +57,9 @@ export function title(r: ReferralReward): string {
 const freeMonths = (n: number) => (n === 1 ? "first month is" : `first ${digits(n)} months are`);
 export function explain(r: ReferralReward): string {
   const mine =
-    r.kind === "months" && r.customerAmount === 1
-      ? "Yours arrives 30 days after they pay."
-      : r.kind === "dollars"
+    r.kind === "months" && r.customerAmount > 1
+      ? "Yours come off your next bills, 30 days after they pay."
+      : r.kind === "months" || r.kind === "dollars"
         ? "Yours comes off your next bill, 30 days after they pay."
         : `30 days after they pay, you get ${gift(forCustomer(r))}.`;
   if (r.kind === "months") return `Your friend’s ${freeMonths(r.friendAmount)} free. ${mine}`;

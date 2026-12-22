@@ -4,6 +4,7 @@ import {
   createReferrals,
   REFERRAL_COOKIE,
   REFERRAL_COOKIE_SECONDS,
+  type ReferralGift,
   type ReferralOpen,
   type ReferralStripePerson,
 } from "@commish/sdk/referrals";
@@ -16,7 +17,11 @@ export const appName = "__APP_NAME__";
 export const signUpPath = "__SIGN_UP_PATH__";
 
 /** Reads COMMISH_REFERRALS_KEY. Without it, everything here quietly does nothing. */
-export const referrals = createReferrals({ findPerson: personInStripe });
+export const referrals = createReferrals({
+  findPerson: personInStripe,
+  giveReward,
+  rewardGiven,
+});
 
 export type Person = {
   /** Your own ID for them. Never an email address. */
@@ -46,6 +51,23 @@ export async function personInStripe(_id: string): Promise<ReferralStripePerson 
 // stripe:end
 
 /**
+ * Only for a reward in credits, gigabytes, seats or a unit of your own: gives it to one
+ * of your people, by your own ID for them. Months and dollars are given without this.
+ * It can be called twice for the same `giftId`. Save that ID together with what you
+ * give, and give nothing when it’s already there. Return true once they have it.
+ */
+export async function giveReward(_gift: ReferralGift): Promise<boolean> {
+  // commish:fill-in  Add _gift.amount to this person’s account, then delete this line.
+  return false;
+}
+
+/** Whether giveReward gave this one before, by the ID it saved. It’s asked first. */
+export async function rewardGiven(_giftId: string): Promise<boolean> {
+  // commish:fill-in  Look for _giftId where giveReward saves it, then delete this line.
+  return false;
+}
+
+/**
  * Names for the friends a customer brought, by your own ID for each. Commish never
  * has them. Until you fill this in, the widget says “A friend”.
  */
@@ -68,11 +90,27 @@ export async function friendJoined(
     const friend = person ?? (await signedInPerson());
     if (!friend) return false;
     const createdAt = friend.createdAt ?? ("created_at" in friend ? friend.created_at : null);
-    const { done } = await referrals.signedUp({ cookie, friendId: friend.id, createdAt });
+    const { done, status } = await referrals.signedUp({
+      cookie,
+      friendId: friend.id,
+      createdAt,
+    });
     if (done) forget(jar);
+    if (status === "joined") giveWaiting({ now: true });
     return done;
   } catch {
     return false;
+  }
+}
+
+/** Gives friends what they get for joining, once your response is sent. */
+export function giveWaiting(options?: { now?: boolean }): void {
+  const give = () => referrals.gifts(undefined, options);
+  try {
+    after(give);
+  } catch {
+    // Outside a request, there’s no response to wait for.
+    void give();
   }
 }
 
@@ -102,7 +140,10 @@ export async function withReferral<const T extends object>(
       return await referrals.checkout(person.id, params, stripe, {
         cookie: jar.get(REFERRAL_COOKIE)?.value,
         createdAt: person.createdAt,
-        done: () => forget(jar),
+        done: (status) => {
+          if (status === "joined") giveWaiting({ now: true });
+          forget(jar);
+        },
       });
     }
   } catch {
@@ -113,7 +154,8 @@ export async function withReferral<const T extends object>(
 
 /**
  * Call this in your Stripe webhook, with the event Stripe’s signature already proved.
- * It runs after your response, so it never holds up or fails your own handling.
+ * It runs after your response, so it never holds up or fails your own handling. It
+ * also gives rewards that are waiting: Stripe’s events are when your app looks for them.
  */
 export function referralPayment(event: unknown, stripe?: unknown): void {
   const report = () => referrals.stripeEvent(event, stripe);

@@ -1,5 +1,14 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
+  checkedGift,
+  firstPaidInvoice,
+  type GiftOutcome,
+  giveGift,
+  type OwnRewards,
+  type ReferralGift,
+  TEST_CUSTOMER,
+} from "./referral-gifts.js";
+import {
   customersOf,
   type Fields,
   fields,
@@ -13,7 +22,7 @@ import {
   within,
 } from "./referral-stripe.js";
 
-export { type ReferralStripePerson, ReferralsError };
+export { type ReferralGift, type ReferralStripePerson, ReferralsError };
 
 /** What a friend and the customer who shared each get. Both share one kind. */
 export type ReferralReward = {
@@ -68,7 +77,8 @@ export type ReferralCustomer =
     }
   | { status: "no_link" };
 
-export type ReferralsOptions = {
+/** `giveReward` and `rewardGiven` are for rewards in credits, gigabytes, seats and other units. */
+export type ReferralsOptions = OwnRewards & {
   /** Defaults to COMMISH_REFERRALS_KEY. Without a key, nothing is reported. */
   key?: string;
   /** Includes /api/v1. Defaults to COMMISH_API_URL, then Commish itself. */
@@ -151,9 +161,18 @@ function invoiceFriend(invoice: Fields): string | null {
   return typeof friend === "string" && idPattern.test(friend) ? friend : null;
 }
 
+/** Rewards that wait for something the developer can change. Others wait for the customer. */
+const waitingFor: Partial<Record<(GiftOutcome & { status: "later" })["reason"], string>> = {
+  not_set_up: "A reward is waiting for you to write giveReward, or for it to return true",
+  customer_not_found:
+    "A reward is waiting because Stripe has no customer for that person, or several and none that stands out",
+};
+
 export class Referrals {
   private lastCheck = Number.NEGATIVE_INFINITY;
+  private lastGifts = { stripe: Number.NEGATIVE_INFINITY, own: Number.NEGATIVE_INFINITY };
   private pausedUntil = 0;
+  private saidClientIsMissing = false;
 
   constructor(private readonly options: ReferralsOptions = {}) {}
 
@@ -333,7 +352,7 @@ export class Referrals {
    *
    * `joining` sends a join that didn't get through at sign-up, with that same question.
    * With its cookie there are two tries, within three seconds. `done` is called
-   * when the cookie is no longer needed.
+   * with what became of it when the cookie is no longer needed.
    */
   async checkout<const T extends object = Fields>(
     userId: string,
@@ -342,7 +361,7 @@ export class Referrals {
     joining?: {
       cookie: string | null | undefined;
       createdAt: Date | string | number | null | undefined;
-      done?: () => void;
+      done?: (status: ReferralJoin["status"]) => void;
     },
   ): Promise<CheckoutFields<T>> {
     const given = params as Fields;
@@ -356,7 +375,7 @@ export class Referrals {
       const friend = await this.friendAtCheckout(userId, code, referred ? twice : once);
       if (cookie)
         try {
-          joining.done?.();
+          joining.done?.(friend.status);
         } catch {
           // The cookie stays, and the same answer comes next time.
         }
@@ -412,7 +431,8 @@ export class Referrals {
    * Reads one event the app has already verified, and reports a friend's payment
    * or full refund. Pass the app's Stripe client, which a refund needs: Stripe
    * sends no invoice with it. It also compares the card that paid with the saved cards
-   * of the customer who shared. Never throws, so the webhook still answers.
+   * of the customer who shared, and gives the rewards that are waiting. Never throws,
+   * so the webhook still answers.
    *
    * The invoice's ID names the payment, because both events lead to it. What isn't
    * counted is logged with the event's ID, never with an ID of a person.
@@ -445,6 +465,90 @@ export class Referrals {
       this.report("A Stripe event wasn’t reported. Resend it in Stripe", error, eventId);
     }
     await check;
+    if (!stripe && !this.saidClientIsMissing) {
+      this.saidClientIsMissing = true;
+      this.report(
+        "Customers who bring friends can’t get their rewards until referralPayment gets your Stripe client as its second argument",
+        new ReferralsError("stripe_client_required"),
+      );
+    }
+    await this.gifts(stripe);
+  }
+
+  /**
+   * Gives the rewards that are waiting. With the app's Stripe client: credit for
+   * customers who shared, and payments that were never reported. Without it, only what
+   * friends get from `giveReward` when they join. At most once a minute for each, unless
+   * `now`. Everything in it can stop anywhere and run again. Never throws.
+   */
+  async gifts(stripe?: unknown, { now = false } = {}): Promise<void> {
+    const which = stripe ? "stripe" : "own";
+    if (!this.mode || Date.now() < this.pausedUntil) return;
+    if (!now && Date.now() - this.lastGifts[which] < 60_000) return;
+    this.lastGifts[which] = Date.now();
+    // What isn't done by then is handed out again a few minutes later.
+    const until = Date.now() + 45_000;
+    const reader = stripe as StripeReader | undefined;
+    try {
+      const body = { stripe: Boolean(stripe) };
+      const { gifts, unpaidFriends } = await this.request<Fields>("POST", "/gifts/claim", body);
+      for (const gift of Array.isArray(gifts) ? gifts : [])
+        if (Date.now() < until) await this.give(fields(gift), reader);
+      for (const friendId of reader && Array.isArray(unpaidFriends) ? unpaidFriends : [])
+        if (Date.now() < until) await this.findPayment(friendId, reader as StripeReader);
+    } catch (error) {
+      this.report("Commish wasn’t asked for rewards that are waiting", error);
+    }
+  }
+
+  /** Whether this is the made-up customer of the setup, who only exists in Test. */
+  private isTestCustomer(id: unknown): boolean {
+    return this.mode === "test" && id === TEST_CUSTOMER;
+  }
+
+  private async give(gift: Fields, stripe: StripeReader | undefined) {
+    const { giftId } = gift;
+    if (typeof giftId !== "string" || !/^rfg_[0-9a-f]{32}$/.test(giftId)) return;
+    let outcome: object;
+    try {
+      const given: GiftOutcome = this.isTestCustomer(gift.personId)
+        ? { status: "given" }
+        : await within(giveGift(checkedGift(gift), { ...this.options, stripe }), 15_000);
+      const why = given.status === "later" ? waitingFor[given.reason] : undefined;
+      if (given.status === "later" && why)
+        this.report(why, new ReferralsError(given.reason), giftId);
+      outcome = given;
+    } catch (error) {
+      this.report(
+        "A reward wasn’t given. It’s tried again later",
+        error,
+        giftId,
+        "app_unavailable",
+      );
+      outcome = { status: "later", reason: "failed" };
+    }
+    // An answer that is lost only means the gift is handed out again, and found there.
+    await this.request("POST", `/gifts/${giftId}`, outcome).catch((error) =>
+      this.report(
+        "What became of a reward wasn’t reported. It’s checked again later",
+        error,
+        giftId,
+      ),
+    );
+  }
+
+  /** Looks for a friend's payment that was never reported, by the name in its metadata. */
+  private async findPayment(friendId: unknown, stripe: StripeReader) {
+    try {
+      const id = externalId(friendId);
+      const invoice = await within(
+        subscriptionsNamed(id, stripe).then((found) => firstPaidInvoice(found, stripe)),
+        15_000,
+      );
+      if (invoice) await this.reportInvoice(id, invoice, null, stripe);
+    } catch (error) {
+      this.report("Stripe wasn’t asked about a friend whose payment is missing", error);
+    }
   }
 
   private async paidInvoice(
@@ -456,12 +560,22 @@ export class Referrals {
     const friendId = invoiceFriend(invoice);
     const paymentId = idOf(invoice);
     if (!friendId || !paymentId || !(Number(invoice.amount_paid) > 0)) return;
+    return this.reportInvoice(friendId, invoice, created, stripe, eventId);
+  }
+
+  private async reportInvoice(
+    friendId: string,
+    invoice: Fields,
+    created: number | null,
+    stripe: StripeReader | undefined,
+    eventId?: string,
+  ) {
     const sameCard = await this.sameCard(friendId, invoice, stripe, eventId);
     if (sameCard === "not_referred") return { status: sameCard };
     const paid = fields(invoice.status_transitions).paid_at ?? created;
     return this.payment({
       friendId,
-      paymentId,
+      paymentId: externalId(idOf(invoice)),
       paidAt: new Date(typeof paid === "number" ? paid * 1000 : Date.now()),
       sameCard,
     });
@@ -482,6 +596,7 @@ export class Referrals {
       if (friend.status === "not_referred") return friend.status;
       // The first payment decided. An erased customer has no card to compare with.
       if (friend.rewardOpened || !friend.customerId) return null;
+      if (this.isTestCustomer(friend.customerId)) return null;
       return await within(this.compareCards(friend.customerId, invoice, stripe), 8_000);
     } catch (error) {
       this.report("A friend’s card wasn’t compared. Their payment still counts", error, eventId);
@@ -526,16 +641,18 @@ export class Referrals {
       .slice(0, 32);
   }
 
-  private report(what: string, error: unknown, eventId?: string) {
+  private report(what: string, error: unknown, about?: string, otherwise = "stripe_unavailable") {
     const code =
       error instanceof ReferralsError
         ? error.code
         : fields(error).type === "StripePermissionError"
           ? "stripe_permission_missing"
-          : "stripe_unavailable";
+          : typeof fields(error).type === "string"
+            ? "stripe_unavailable"
+            : otherwise;
     try {
       (this.options.log ?? console.error)(
-        `Commish: ${what} (${[code, eventId].filter(Boolean).join(", ")}).`,
+        `Commish: ${what} (${[code, about].filter(Boolean).join(", ")}).`,
       );
     } catch {
       // A broken logger must not break a sign-up either.
@@ -618,22 +735,28 @@ async function isFirstSubscription(
   stripe: StripeReader | undefined,
 ): Promise<boolean> {
   const subscriptions = stripe?.subscriptions;
-  if (!subscriptions?.search) throw new ReferralsError("stripe_client_required");
+  if (!subscriptions) throw new ReferralsError("stripe_client_required");
   const [own, named] = await within(
     Promise.all([
       customer
         ? subscriptions.list({ customer, status: "all", limit: 1 } as never)
         : { data: [] as unknown[] },
-      subscriptions.search({
-        query: `metadata["${FRIEND_METADATA}"]:"${friendId}"`,
-        limit: 100,
-      } as never),
+      subscriptionsNamed(friendId, stripe),
     ]),
     4_000,
   );
+  return own.data.length === 0 && named.length === 0;
+}
+/** The subscriptions that name this friend in their metadata. */
+async function subscriptionsNamed(friendId: string, stripe: StripeReader): Promise<unknown[]> {
+  const subscriptions = stripe.subscriptions;
+  if (!subscriptions?.search) throw new ReferralsError("stripe_client_required");
+  const { data } = await subscriptions.search({
+    query: `metadata["${FRIEND_METADATA}"]:"${friendId}"`,
+    limit: 100,
+  } as never);
   // Stripe's search doesn't tell "aB" from "Ab", and an ID can.
-  const theirs = (item: unknown) => fields(fields(item).metadata)[FRIEND_METADATA] === friendId;
-  return own.data.length === 0 && !named.data.some(theirs);
+  return data.filter((item) => fields(fields(item).metadata)[FRIEND_METADATA] === friendId);
 }
 
 /**

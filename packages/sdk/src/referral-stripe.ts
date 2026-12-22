@@ -4,13 +4,19 @@
 export type Fields = Record<string, unknown>;
 type Listed = Promise<{ data: unknown[]; has_more?: boolean }>;
 export type StripeReader = {
-  invoices: { retrieve(id: string): Promise<unknown> };
+  invoices: {
+    retrieve(id: string): Promise<unknown>;
+    list?(params: never): Listed;
+  };
   charges?: { retrieve(id: string): Promise<unknown> };
   customers?: {
     retrieve(id: string): Promise<unknown>;
     list(params: never): Listed;
     listPaymentMethods(id: string, params: never): Listed;
+    listBalanceTransactions(id: string, params: never): Listed;
+    createBalanceTransaction(id: string, params: never, options: never): Promise<unknown>;
   };
+  disputes?: { list(params: never): Listed };
   invoicePayments?: { list(params: never): Listed };
   paymentIntents?: { retrieve(id: string, params: never): Promise<unknown> };
   subscriptions?: { list(params: never): Listed; search?(params: never): Listed };
@@ -56,7 +62,7 @@ export async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 /** The part of the client a step needs, or an error that says it is missing. */
-function part<K extends keyof StripeReader>(stripe: StripeReader, name: K) {
+export function part<K extends keyof StripeReader>(stripe: StripeReader, name: K) {
   const found = stripe[name];
   if (!found) throw new ReferralsError("stripe_client_required");
   return found as NonNullable<StripeReader[K]>;
@@ -142,6 +148,18 @@ export async function pickCustomer(
   return subscribed.length === 1 ? (subscribed[0] ?? null) : null;
 }
 
+/** The charge that went through for a payment, with everything Stripe says about it. */
+export async function chargeOfIntent(id: string, stripe: StripeReader): Promise<Fields | null> {
+  const intent = await part(stripe, "paymentIntents").retrieve(id, {
+    expand: ["latest_charge"],
+  } as never);
+  return fullCharge(fields(intent).latest_charge, stripe);
+}
+async function fullCharge(charge: unknown, stripe: StripeReader): Promise<Fields | null> {
+  if (record(charge)) return charge;
+  const id = idOf(charge);
+  return id ? fields(await part(stripe, "charges").retrieve(id)) : null;
+}
 /** Every charge that paid an invoice, in current and older Stripe versions. */
 export async function chargesFor(invoice: Fields, stripe: StripeReader): Promise<Fields[]> {
   const id = idOf(invoice);
@@ -150,8 +168,8 @@ export async function chargesFor(invoice: Fields, stripe: StripeReader): Promise
     // The event can be of another version than the client, so the client is asked.
     const own = invoice.charge ? invoice : fields(await stripe.invoices.retrieve(id));
     if (own.charge === undefined) throw new ReferralsError("stripe_client_required");
-    const charge = idOf(own.charge);
-    return charge ? [fields(await part(stripe, "charges").retrieve(charge))] : [];
+    const charge = await fullCharge(idOf(own.charge), stripe);
+    return charge ? [charge] : [];
   }
   const { data } = await stripe.invoicePayments.list({
     invoice: id,
@@ -159,23 +177,44 @@ export async function chargesFor(invoice: Fields, stripe: StripeReader): Promise
     limit: 100,
   } as never);
   const charges = await Promise.all(
-    data.map(async (item) => {
+    data.map((item) => {
       const payment = fields(fields(item).payment);
       const intent = idOf(payment.payment_intent);
-      const charge = intent
-        ? fields(
-            await part(stripe, "paymentIntents").retrieve(intent, {
-              expand: ["latest_charge"],
-            } as never),
-          ).latest_charge
-        : payment.charge;
-      if (record(charge)) return charge;
-      const named = idOf(charge);
-      return named ? fields(await part(stripe, "charges").retrieve(named)) : null;
+      return intent ? chargeOfIntent(intent, stripe) : fullCharge(payment.charge, stripe);
     }),
   );
   return charges.filter((charge) => charge !== null);
 }
+
+/** What a dispute is once the business has its money for good. */
+const settled = ["won", "warning_closed", "prevented"];
+async function disputesOf(charge: Fields, stripe: StripeReader): Promise<unknown[]> {
+  const listed = part(stripe, "disputes").list({ charge: idOf(charge), limit: 100 } as never);
+  const { data, has_more } = await listed.catch((error) => {
+    if (fields(error).type !== "StripePermissionError") throw error;
+    throw new ReferralsError("stripe_permission_missing: Disputes");
+  });
+  if (!data.length || has_more) throw new ReferralsError("dispute_unknown");
+  return data.map((dispute) => fields(dispute).status);
+}
+/**
+ * Where the money of a payment is: with the business, back with who paid, or in a
+ * dispute that isn't over. Throws when Stripe can't say.
+ */
+export async function moneyOf(
+  charges: Fields[],
+  stripe: StripeReader,
+): Promise<"kept" | "returned" | "disputed"> {
+  if (charges.length && charges.every(({ refunded }) => refunded === true)) return "returned";
+  // `disputed` stays true after a win, so the dispute itself has to say how it ended.
+  const disputed = charges.filter((charge) => charge.disputed === true || charge.dispute);
+  const found = (await Promise.all(disputed.map((charge) => disputesOf(charge, stripe)))).flat();
+  if (found.includes("lost")) return "returned";
+  return found.every((status) => settled.includes(String(status))) ? "kept" : "disputed";
+}
+/** When an invoice was paid, in seconds. */
+export const paidAt = (invoice: Fields) =>
+  Number(fields(invoice.status_transitions).paid_at ?? invoice.created);
 
 const fingerprint = (card: unknown): string[] => {
   const value = fields(card).fingerprint;
