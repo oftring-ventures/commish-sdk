@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join, posix } from "node:path";
 import { CliError } from "./cli-http.mjs";
 import {
+  callsTo,
   editBetterAuth,
   editCheckout,
   editLayout,
@@ -14,6 +15,7 @@ import {
   rendersForOnePerson,
   signsInWithSupabase,
   startsSubscriptions,
+  unwrap,
   uses,
   webhookSecretName,
 } from "./referrals-edits.mjs";
@@ -440,11 +442,61 @@ function readAuth({ dependencies, running, code, paths, environment }) {
 // person in the terminal and a coding agent reading JSON.
 const importOf = (project, name) =>
   `import { ${name} } from "…/${project.lib.replace(/\.[jt]s$/, "")}";`;
+/** What createReferrals needs for a reward, and what each part does. */
+const optionsFor = {
+  findPerson:
+    "It’s a function that gets your own ID for someone and returns { customerId } or { email }, as Stripe knows them. It runs in your webhook, where nobody is signed in.",
+  giveReward:
+    "It’s a function that gets { giftId, personId, kind, amount, unitName }, adds that to the person’s account and returns true. It can be called twice for one giftId, so save that ID in the same step.",
+  rewardGiven: "It’s a function that gets a giftId and returns whether giveReward saved it before.",
+};
+/** What an app calls with its Stripe client, and what can't happen without one. */
+const needsClient = {
+  referralPayment: {
+    without: "customers who bring friends can’t get their reward",
+    snippet: "referralPayment(event, stripe);",
+  },
+  withReferral: {
+    without: "a friend gets nothing off at Checkout",
+    snippet: "await withReferral(fields, stripe);",
+  },
+};
 const byHand = {
   person: (project) => ({
     file: project.lib,
     instruction: `In ${project.lib}, make signedInPerson() return the customer who is signed in, then delete the “${fillInMarker}” line.`,
     snippet: "return { id: user.id, name: user.name, createdAt: user.createdAt };",
+  }),
+  stripe: (project) => ({
+    file: project.lib,
+    instruction: `In ${project.lib}, make personInStripe() return the Stripe customer ID or the email address of the person with that ID, then delete the “${fillInMarker}” line. It runs in your webhook, where nobody is signed in. Without it, customers who bring friends can’t get their reward.${project.auth?.kind === "supabase" ? " Supabase needs your project’s secret key for this." : ""}`,
+    snippet: "const user = await db.users.find(_id);\nreturn user && { email: user.email };",
+  }),
+  reward: (project) => ({
+    file: project.lib,
+    instruction: `In ${project.lib}, make giveReward() add the reward to that person’s account, then delete the “${fillInMarker}” line. It can be called twice for one giftId, so save that ID in the same step and add nothing when it’s already there.`,
+    snippet:
+      "const { giftId, personId, amount } = _gift;\nawait db.rewards.addOnce({ giftId, personId, amount });\nreturn true;",
+  }),
+  given: (project) => ({
+    file: project.lib,
+    instruction: `In ${project.lib}, make rewardGiven() answer whether giveReward() saved that giftId before, then delete the “${fillInMarker}” line. Then a payment refunded later can’t make a reward that was given look as if it wasn’t.`,
+    snippet: "return (await db.rewards.find(_giftId)) !== null;",
+  }),
+  option: (project, option) => ({
+    file: project.lib,
+    instruction: `In ${project.lib}, pass ${option} to createReferrals(). Write it inside the call itself: in a variable or behind “...” it isn’t found. ${optionsFor[option]}`,
+    snippet: `export const referrals = createReferrals({ ${option}: …, … });`,
+  }),
+  finish: (project) => ({
+    file: project.lib,
+    instruction: `In ${project.lib}, do what each “${fillInMarker}” line says, then delete that line.`,
+    snippet: `// ${fillInMarker}`,
+  }),
+  client: (file, name) => ({
+    file,
+    instruction: `In ${file}, pass your Stripe client to ${name} as its second argument. Without it, ${needsClient[name].without}.`,
+    snippet: needsClient[name].snippet,
   }),
   joined: (project, file) => ({
     file,
@@ -491,9 +543,10 @@ const anywhere = (project, name) => placed(project, name, project.containing) !=
 /**
  * The five things that get added, each with its files, edits to code that exists,
  * and what only the developer can do. Reading it again after a change answers what
- * is left, so the command can be run any number of times.
+ * is left, so the command can be run any number of times. `reward` is the kind the
+ * business chose, once that is known: some need a function of the developer's.
  */
-export function planReferrals(project) {
+export function planReferrals(project, reward = null) {
   const { app, auth, components, extension, lib, paths } = project;
   project.joinRoute = `${app}/i/[code]/join/route.${extension}`;
   project.targets = { lib, component: `${components}/referral-join` };
@@ -529,7 +582,8 @@ export function planReferrals(project) {
     settings?.path ?? files.at(-1).path,
   );
   if (settings?.edit) widget.edits.push(settings.edit);
-  if (!auth && !filledIn(project, "signedInPerson")) widget.missing.push(byHand.person(project));
+  if (!auth && ourFile(project).marked.has("signedInPerson"))
+    widget.missing.push(byHand.person(project));
 
   const links = step("links", "A link for every customer", `${app}/i/[code]/page.${extension}x`);
 
@@ -584,6 +638,15 @@ export function planReferrals(project) {
   if (checkouts.length) visitFiles(project, checkouts, editCheckout, byHand.checkout, payments);
   else if (!anywhere(project, "withReferral"))
     payments.missing.push(byHand.checkout(project, null));
+  // Without the client nothing can be given in Stripe, or checked there.
+  for (const [name, edited] of [
+    ["referralPayment", hooks.length === 1],
+    ["withReferral", checkouts.length > 0],
+  ]) {
+    const file = withoutClient(project, name, edited);
+    if (file) payments.missing.push(byHand.client(file, name));
+  }
+  if (reward) payments.missing.push(...leftForReward(project, reward));
 
   return {
     appName: project.appName,
@@ -592,16 +655,75 @@ export function planReferrals(project) {
     steps: [keys, widget, links, signups, payments],
   };
 }
-/** Whether a function of our file that a person has to write is there, and written. */
-function filledIn(project, name) {
-  const written = project.paths.includes(project.lib) ? project.source(project.lib) : null;
-  if (!written) return false;
-  const [found] = findAll(
-    written.program,
-    (node) => node.type === "FunctionDeclaration" && node.id?.name === name,
+/** A call whose second argument is missing, or is nothing. A spread could hold anything. */
+function lacksClient({ node }) {
+  if (node.arguments.some(({ type }) => type === "SpreadElement")) return false;
+  const client = unwrap(node.arguments[1]);
+  return (
+    !client ||
+    client.type === "NullLiteral" ||
+    (client.type === "Identifier" && client.name === "undefined") ||
+    (client.type === "UnaryExpression" && client.operator === "void")
   );
-  // One that isn't there any more was written another way.
-  return !found || !written.code.slice(found.node.start, found.node.end).includes(fillInMarker);
+}
+/**
+ * The first file that calls this without a Stripe client. A file the app doesn't run, such
+ * as a worker's, only matters when no file it runs has the call, or gets it as an edit.
+ */
+function withoutClient(project, name, edited) {
+  const words = new RegExp(`\\b${name}\\b`);
+  const calls = ({ program }) => callsTo(program, name);
+  const run = project.running(words).filter((file) => calls(file).length);
+  const files = run.length || edited ? run : project.containing(words);
+  return files.find((file) => calls(file).some(lacksClient))?.path;
+}
+/** What only a person can write for each kind of reward, and where createReferrals gets it. */
+const written = {
+  personInStripe: { option: "findPerson", instruction: byHand.stripe },
+  giveReward: { option: "giveReward", instruction: byHand.reward },
+  rewardGiven: { option: "rewardGiven", instruction: byHand.given },
+};
+function leftForReward(project, reward) {
+  const needed =
+    reward === "months" || reward === "dollars"
+      ? ["personInStripe"]
+      : ["giveReward", "rewardGiven"];
+  const { options, marked } = ourFile(project);
+  const missing = [];
+  for (const name of needed) {
+    const { option, instruction } = written[name];
+    if (marked.has(name)) missing.push(instruction(project));
+    if (!options.has(option)) missing.push(byHand.option(project, option));
+  }
+  // A mark where this kind of reward has nothing to do can stay. Any other is work left.
+  const known = [...Object.keys(written), "signedInPerson"];
+  if ([...marked].some((name) => !known.includes(name))) missing.push(byHand.finish(project));
+  return missing;
+}
+/** What our file passes to createReferrals, and the top-level names still marked to fill in. */
+function ourFile(project) {
+  const file = project.paths.includes(project.lib) ? project.source(project.lib) : null;
+  // Not there yet. Then every function counts as still to be written.
+  if (!file)
+    return {
+      options: new Set(Object.values(written).map(({ option }) => option)),
+      marked: new Set([...Object.keys(written), "signedInPerson"]),
+    };
+  const { code, program } = file;
+  const options = new Set(
+    callsTo(program, "createReferrals")
+      .flatMap(({ node }) => node.arguments[0]?.properties ?? [])
+      .map(({ key }) => key?.name ?? key?.value),
+  );
+  const marked = new Set();
+  for (let at = code.indexOf(fillInMarker); at >= 0; at = code.indexOf(fillInMarker, at + 1)) {
+    const holds = (node) => node && node.start <= at && at < node.end;
+    const statement = program.body.find(holds);
+    const declared = statement?.declaration ?? statement;
+    const one = declared?.declarations?.find(holds) ?? declared;
+    marked.add(one?.id?.name ?? "");
+  }
+  return { options, marked };
 }
 /** The one settings page the widget fits in, or null for a page of its own. */
 function settingsPage(project) {

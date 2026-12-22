@@ -253,13 +253,13 @@ test("the first referral is followed from the link to the reward", {
 });
 
 /** A project whose five things all work, and what its app and Stripe say to Commish. */
-async function working(t) {
+async function working(t, reward) {
   const project = referralsApp(t, {
     files: {
       ".env.local": "STRIPE_SECRET_KEY=sk_test_fixture000\nSTRIPE_WEBHOOK_SECRET=whsec_1\n",
     },
   });
-  const server = await startReferralsServer();
+  const server = await startReferralsServer({ ...(reward ? { reward } : {}) });
   t.after(server.close);
   server.state.checks = 1;
   const app = await runningApp(t, () => [...server.state.keys][0]);
@@ -320,7 +320,7 @@ async function working(t) {
       .filter((status) => /ready|joined|trial|counted|paid/.test(status));
     return { code, events, names, text: out.join("\n") };
   };
-  return { stripe, run, join, pay };
+  return { stripe, run, join, pay, project, server };
 }
 const notCounted =
   "Stripe ended the trial, but Commish hasn’t counted the payment. Your app’s own terminal says why, on a line that starts with “Commish:”. Then resend the event in Stripe.";
@@ -348,6 +348,69 @@ test("a payment that doesn’t arrive is said, and the run goes on once it does"
   assert.match(event("trial_not_found").guidance, /no trial for this friend yet/);
   const waited = event("payment_not_counted").at - event("trial_ended").at;
   assert(waited >= 14_900 && waited < 20_000, `${waited}`);
+});
+
+const inUnits = { kind: "credits", friendAmount: 100, customerAmount: 500, unitName: null };
+const writeRewards = (project) =>
+  project.write(
+    "lib/referrals.ts",
+    project
+      .read("lib/referrals.ts")
+      .replace(/ {2}\/\/ commish:fill-in {2}(?:Add|Look).*\n.*\n/g, "  return true;\n"),
+  );
+
+test("a reward the app gives itself isn’t ready until its functions are written", {
+  timeout: 60_000,
+}, async (t) => {
+  const { run, join, pay, project, server } = await working(t, inUnits);
+  let blocked;
+  const { code, events, names } = await run(["--json"], {
+    step({ step, state }) {
+      if (step !== "payments" || state !== "blocked") return;
+      setTimeout(() => {
+        blocked = server.state.progress.at(-1).steps.payments;
+        writeRewards(project);
+      }, 1000);
+    },
+    ready: () => join("f1"),
+    friend_joined: () => pay("f1"),
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(blocked, {
+    status: "blocked",
+    detail: "lib/referrals.ts",
+    reason: "edit_needed",
+  });
+  const asked = events.filter(({ status }) => status === "edit_needed");
+  assert.deepEqual(
+    asked.map(({ step, file, instruction }) => [step, file, /make (\w+)/.exec(instruction)[1]]),
+    [
+      ["payments", "lib/referrals.ts", "giveReward"],
+      ["payments", "lib/referrals.ts", "rewardGiven"],
+    ],
+  );
+  assert.deepEqual(names, ["ready", "friend_joined", "friend_paid"]);
+});
+
+test("a reward that changes while the command runs brings its own instruction, said once", {
+  timeout: 60_000,
+}, async (t) => {
+  const { run, join, pay, project, server } = await working(t);
+  let written = false;
+  const { code, text } = await run([], {
+    text(line) {
+      if (/Everything works/.test(line)) server.state.reward = inUnits;
+      if (/make giveReward/.test(line))
+        setTimeout(() => {
+          writeRewards(project);
+          written = true;
+        }, 2500);
+      if (written && /✓ Payments/.test(line)) void join("f1").then(() => pay("f1"));
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(text.match(/One change is yours to make/g).length, 1);
+  assert.match(text, /✓ Theo earned 500 credits/);
 });
 
 test("run again, someone who already subscribed isn’t asked to do it once more", {

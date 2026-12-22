@@ -133,9 +133,9 @@ test("unknown code gets instructions, and counts as done once the calls are ther
     ["payments", null],
   ]);
   app.write("server/people.ts", "export async function add(user) { await friendJoined(user); }\n");
-  app.write("server/money.ts", "await referralPayment(event); // withReferral(later)\n");
+  app.write("server/money.ts", "referralPayment(event, stripe); // withReferral(later)\n");
   assert.deepEqual(left(planFor(app).plan), [["payments", null]]);
-  app.write("server/buy.ts", "await buy(await withReferral(fields));\n");
+  app.write("server/buy.ts", "await buy(await withReferral(fields, stripe));\n");
   assert.deepEqual(left(planFor(app).plan), []);
 });
 
@@ -162,6 +162,152 @@ test("Supabase’s secret key is used by name, and only where the project has on
   }
 });
 
+test("each kind of reward asks only for the function it needs", (t) => {
+  const own = referralsApp(t);
+  const strange = referralsApp(t, {
+    dependencies: { "better-auth": null },
+    files: { "lib/auth.ts": null },
+  });
+  for (const app of [own, strange])
+    for (const { path, body } of planFor(app).plan.files) app.write(path, body);
+  const asked = (app, reward) =>
+    planReferrals(readProject(app.root), reward)
+      .steps[4].missing.filter(({ file }) => file === "lib/referrals.ts")
+      .map(({ instruction }) => /make (\w+)\(\)/.exec(instruction)[1]);
+  for (const kind of ["months", "dollars"]) {
+    assert.deepEqual(asked(own, kind), []);
+    assert.deepEqual(asked(strange, kind), ["personInStripe"]);
+  }
+  for (const kind of ["credits", "gigabytes", "seats", "other"])
+    for (const app of [own, strange])
+      assert.deepEqual(asked(app, kind), ["giveReward", "rewardGiven"]);
+  assert.deepEqual(asked(own, null), []);
+  // One written function counts, wherever it was moved to.
+  own.write(
+    "lib/referrals.ts",
+    own
+      .read("lib/referrals.ts")
+      .replace(
+        /export async function giveReward[\s\S]*?\n}\n/,
+        'export { giveReward } from "./give";\n',
+      ),
+  );
+  assert.deepEqual(asked(own, "credits"), ["rewardGiven"]);
+});
+
+test("payments are only ticked when a reward can really be given", (t) => {
+  const lib = "lib/referrals.ts";
+  const app = referralsApp(t);
+  for (const { path, body } of planFor(app).plan.files) app.write(path, body);
+  const written = app.read(lib).replace(/ {2}\/\/ commish:fill-in.*\n.*\n/g, "  return true;\n");
+  /** What is still asked about our file, each by the name it is about. */
+  const asked = (body, reward) => {
+    app.write(lib, body);
+    return planReferrals(readProject(app.root), reward)
+      .steps[4].missing.filter(({ file }) => file === lib)
+      .map(({ instruction }) => /, (?:make|pass) (\w+)|do what each/.exec(instruction))
+      .map(([all, name]) => name ?? all);
+  };
+  const options = /createReferrals\(\{[^}]*\}\)/;
+  assert.deepEqual(asked(written, "months"), []);
+  assert.deepEqual(asked(written, "credits"), []);
+  // A file from before rewards were given had neither the options nor the functions.
+  const bare = written
+    .replace(options, "createReferrals()")
+    .replace(/export async function (?:personInStripe|giveReward|rewardGiven)[\s\S]*?\n}\n/g, "");
+  assert.doesNotMatch(bare, /function giveReward/);
+  assert.deepEqual(asked(bare, "months"), ["findPerson"]);
+  assert.deepEqual(asked(bare, "credits"), ["giveReward", "rewardGiven"]);
+  // Functions that nobody passes on are never called.
+  assert.deepEqual(asked(written.replace(options, "createReferrals()"), "dollars"), ["findPerson"]);
+  assert.deepEqual(
+    asked(written.replace(options, "createReferrals({ ...shared, giveReward })"), "seats"),
+    ["rewardGiven"],
+  );
+  // What the options are can't be told then, so the instruction says where they have to be.
+  const inside = "createReferrals({ findPerson: personInStripe, giveReward, rewardGiven })";
+  assert.deepEqual(asked(written.replace(options, inside), "credits"), []);
+  for (const hidden of ["createReferrals(options)", "createReferrals({ ...options })"]) {
+    assert.deepEqual(asked(written.replace(options, hidden), "months"), ["findPerson"]);
+    const [{ instruction }] = planReferrals(readProject(app.root), "months").steps[4].missing;
+    assert.match(instruction, /Write it inside the call itself: in a variable or behind “...”/);
+  }
+  const mark = "  // commish:fill-in  Write this.\n  return false;\n";
+  const arrow = `export const giveReward = async () => {\n${mark}};\n`;
+  const own = written.replace(/export async function giveReward[\s\S]*?\n}\n/, arrow);
+  assert.deepEqual(asked(own, "credits"), ["giveReward"]);
+  // What months don't use may stay as it came, but no other mark may.
+  assert.deepEqual(asked(own, "months"), []);
+  for (const other of [
+    `const lookUp = async () => {\n${mark}};\n`,
+    `export default function () {\n${mark}}\n`,
+    "// commish:fill-in  Something else.\n",
+  ])
+    assert.deepEqual(asked(`${written}\n${other}`, "months"), ["do what each"], other);
+});
+
+test("a call that keeps the Stripe client to itself is asked for it", (t) => {
+  const start = (files) => {
+    const app = referralsApp(t, { files });
+    const { plan } = planFor(app);
+    for (const { path, body } of plan.files) app.write(path, body);
+    for (const { path, after } of plan.steps[4].edits) app.write(path, after);
+    return app;
+  };
+  const left = (app) => planFor(app).plan.steps[4].missing;
+  const hook = "app/api/stripe/route.ts";
+  const pricing = "app/pricing/actions.ts";
+  const empty = ["", ", undefined", ", null", ", void 0", ", undefined as never", ", null!"];
+  const holding = [", stripe", ", getStripe()", ", undefined ?? stripe", "...rest"];
+  for (const [name, inApp, first] of [
+    ["referralPayment", hook, "event"],
+    ["withReferral", pricing, '{ mode: "subscription" }'],
+  ]) {
+    const called = new RegExp(`${name}\\((event|\\{[^}]*\\}[^}]*\\}), \\w+\\)`);
+    const app = start({});
+    const body = app.read(inApp);
+    assert.match(body, called);
+    assert.deepEqual(left(app), []);
+    // The app has no place of its own for the call, so one in a worker will do.
+    const worker = "worker/jobs.ts";
+    const away = start({ [inApp]: null });
+    assert.deepEqual(
+      left(away).map(({ file }) => file),
+      [null],
+    );
+    for (const [seconds, asks] of [
+      [empty, true],
+      [holding, false],
+    ])
+      for (const second of seconds) {
+        const call = `${name}(${second === "...rest" ? "" : first}${second})`;
+        app.write(inApp, body.replace(called, call));
+        away.write(worker, `export const job = async (event, stripe, rest) => ${call};\n`);
+        for (const [one, path] of [
+          [app, inApp],
+          [away, worker],
+        ]) {
+          const todos = left(one);
+          assert.deepEqual(
+            todos.map(({ file }) => file),
+            asks ? [path] : [],
+            call,
+          );
+          if (!asks) continue;
+          assert.match(
+            todos[0].instruction,
+            new RegExp(`pass your Stripe client to ${name} as its second argument. Without it, `),
+          );
+          assert.match(todos[0].snippet, new RegExp(`${name}\\(\\w+, stripe\\);$`));
+        }
+      }
+    // What a worker does is nothing to an app that makes the call itself.
+    app.write(inApp, body);
+    app.write(worker, `export const job = (event) => ${name}(${first});\n`);
+    assert.deepEqual(left(app), []);
+  }
+});
+
 test("every instruction, followed as it is printed, ticks its step", (t) => {
   const auth =
     'import { betterAuth } from "better-auth";\nexport const auth = betterAuth(options);\n';
@@ -170,7 +316,10 @@ test("every instruction, followed as it is printed, ticks its step", (t) => {
   const confirm = `export async function GET() {\n  await supabase.auth.exchangeCodeForSession(code);\n}\n`;
   const plain = "export default ({ children }) => <html><body>{children}</body></html>;\n";
   const none = { "lib/auth.ts": null };
-  for (const [what, options, elsewhere] of [
+  const unknown = { dependencies: { "better-auth": null }, files: none };
+  for (const [what, options, elsewhere, reward] of [
+    ["credit in Stripe", unknown, false, "months"],
+    ["a reward of the app’s own", unknown, false, "credits"],
     [
       "nothing known",
       {
@@ -208,15 +357,20 @@ test("every instruction, followed as it is printed, ticks its step", (t) => {
   ]) {
     const app = referralsApp(t, options);
     for (const { path, body } of planFor(app).plan.files) app.write(path, body);
-    const todos = planFor(app).plan.steps.flatMap((step) => step.missing);
+    const planned = () => planReferrals(readProject(app.root), reward);
+    const todos = planned().steps.flatMap((step) => step.missing);
     assert(todos.length, what);
     if (what.endsWith("key")) assert.match(todos[0].instruction, /differ between two clicks/);
     for (const [i, todo] of todos.entries()) {
       if (todo.file === "lib/referrals.ts") {
-        const body = app
-          .read(todo.file)
-          .replace(/.*commish:fill-in.*\n.*\n/, `  ${todo.snippet}\n`);
-        app.write(todo.file, body);
+        const name = /make (\w+)\(\)/.exec(todo.instruction)[1];
+        const own = new RegExp(`(function ${name}\\([^\\n]*\\n).*commish:fill-in.*\\n.*\\n`);
+        const body = app.read(todo.file);
+        assert.match(body, own, name);
+        app.write(
+          todo.file,
+          body.replace(own, (_, start) => `${start}  ${todo.snippet}\n`),
+        );
         continue;
       }
       const [imported, call] = todo.snippet.split("\n\n");
@@ -238,8 +392,7 @@ test("every instruction, followed as it is printed, ticks its step", (t) => {
           : `${imported}\n${before}${line}\n`,
       );
     }
-    const { plan } = planFor(app);
-    assert.deepEqual(left(plan), [], what);
+    assert.deepEqual(left(planned()), [], what);
   }
 });
 
