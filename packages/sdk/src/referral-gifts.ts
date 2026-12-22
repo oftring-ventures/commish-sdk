@@ -1,4 +1,5 @@
 // Giving rewards: credit on a customer's Stripe balance, or a function of the app's own.
+import { monthAgo, monthsWorth, type Since } from "./referral-months.js";
 import {
   allOf,
   chargeOfIntent,
@@ -41,13 +42,15 @@ export type GiftOutcome =
   | {
       status: "later";
       reason: "no_subscription" | "customer_not_found" | "currency" | "not_set_up";
+      /** Only for the log of the app, when the reason alone doesn't say enough. */
+      log?: string;
     };
 /** What to add to a balance, in the smallest unit of its currency. */
 type Credit = { amount: number; currency: string };
-const later = (reason: (GiftOutcome & { status: "later" })["reason"]): GiftOutcome => ({
-  status: "later",
-  reason,
-});
+const later = (
+  reason: (GiftOutcome & { status: "later" })["reason"],
+  log?: string,
+): GiftOutcome => ({ status: "later", reason, log });
 
 /** The made-up customer of “commish add referrals”. Nobody can get what they earn. */
 export const TEST_CUSTOMER = "commish-test-theo";
@@ -69,14 +72,20 @@ export function checkedGift(gift: Fields): Claimed {
   return gift as Claimed;
 }
 
-/** Every charge of a payment, by the ID it was reported with. */
-async function chargesOf(payment: string, stripe: StripeReader): Promise<Fields[]> {
-  if (payment.startsWith("in_"))
-    return chargesFor(fields(await stripe.invoices.retrieve(payment)), stripe);
-  if (/^(?:ch|py)_/.test(payment)) return [fields(await part(stripe, "charges").retrieve(payment))];
-  if (!payment.startsWith("pi_")) throw new ReferralsError("payment_unknown");
-  const charge = await chargeOfIntent(payment, stripe);
-  return charge ? [charge] : [];
+/** Every charge of a payment, by the ID it was reported with, and when it was paid. */
+async function paymentOf(
+  id: string,
+  stripe: StripeReader,
+): Promise<{ charges: Fields[]; at: number }> {
+  if (id.startsWith("in_")) {
+    const invoice = fields(await stripe.invoices.retrieve(id));
+    return { charges: await chargesFor(invoice, stripe), at: paidAt(invoice) };
+  }
+  if (!/^(?:ch|py|pi)_/.test(id)) throw new ReferralsError("payment_unknown");
+  const charge = id.startsWith("pi_")
+    ? await chargeOfIntent(id, stripe)
+    : fields(await part(stripe, "charges").retrieve(id));
+  return { charges: charge ? [charge] : [], at: Number(charge?.created) };
 }
 
 /**
@@ -112,6 +121,21 @@ async function dollarsFor(
   return later(currencies[0] === undefined ? "no_subscription" : "currency");
 }
 
+/** The credit these months are to this customer, or why it has to wait. */
+async function monthsFor(
+  months: number,
+  customer: string,
+  since: Since,
+  stripe: StripeReader,
+): Promise<Credit | GiftOutcome> {
+  const worth = await monthsWorth(months, customer, since, stripe);
+  if (worth !== "too_new") return worth ?? later("no_subscription");
+  return later(
+    "no_subscription",
+    "A reward in months is waiting until the first invoice the customer paid is 30 days old",
+  );
+}
+
 /**
  * Gives one gift, or says why not yet. It can stop at any point and run again: what was
  * given is found first, before a later refund could make it look as if nothing was. Two
@@ -121,11 +145,13 @@ export async function giveGift(
   gift: Claimed,
   {
     stripe,
+    live,
     findPerson,
     giveReward,
     rewardGiven,
   }: OwnRewards & {
     stripe: StripeReader | undefined;
+    live: boolean;
     findPerson?: (id: string) => Promise<ReferralStripePerson | null>;
   },
 ): Promise<GiftOutcome> {
@@ -141,8 +167,12 @@ export async function giveGift(
     ? await alreadyGiven(giftId, customers, client())
     : (await rewardGiven?.(giftId)) === true;
   if (before) return { status: "given" };
+  // A payment nobody can look up any more was made 30 days ago or earlier.
+  let friendPaid = monthAgo();
   if (gift.for === "customer" && typeof paymentId === "string") {
-    const money = await moneyOf(await chargesOf(paymentId, client()), client());
+    const { charges, at } = await paymentOf(paymentId, client());
+    if (Number.isFinite(at)) friendPaid = at;
+    const money = await moneyOf(charges, client());
     if (money === "returned") return { status: "refunded" };
     if (money === "disputed") throw new ReferralsError("dispute_open");
   }
@@ -156,12 +186,14 @@ export async function giveGift(
     });
     return given === true ? { status: "given" } : later("not_set_up");
   }
-  if (kind === "months") throw new ReferralsError("months");
   const customer = await pickCustomer(customers, client());
   if (!customer) return later("customer_not_found");
-  const credit = await dollarsFor(amount, customer, client());
+  const credit =
+    kind === "dollars"
+      ? await dollarsFor(amount, customer, client())
+      : await monthsFor(amount, customer, { friendPaid, live }, client());
   if ("status" in credit) return credit;
-  const what = `$${amount}`;
+  const what = kind === "dollars" ? `$${amount}` : `${amount} ${amount === 1 ? "month" : "months"}`;
   await part(client(), "customers").createBalanceTransaction(
     customer,
     {

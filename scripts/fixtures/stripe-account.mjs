@@ -97,6 +97,7 @@ export function stripeAccount() {
   function regularLine({ id: item, amount, price }, off, taxed) {
     const tax = Math.round(((amount - off) * taxed) / 100);
     return {
+      id: id("il"),
       amount,
       discount_amounts: [{ amount: off }],
       parent: { subscription_item_details: { subscription_item: item, proration: false } },
@@ -108,6 +109,7 @@ export function stripeAccount() {
     };
   }
   const prorated = (amount) => ({
+    id: id("il"),
     amount,
     discount_amounts: [],
     parent: {
@@ -134,11 +136,19 @@ export function stripeAccount() {
   /**
    * A paid invoice for the subscription as it is now, with the charge that paid it. A
    * card of null was no card at all. `amount` is what was charged when that differs:
-   * the rest was off, or came from `credit`. `lines` stand in for the regular ones.
+   * the rest was off, or came from `credit`. `lines` stand in for the regular ones. `at`
+   * is when it was paid, in seconds.
    */
   function pay(
     subscription,
-    { amount, card = "card_a", credit = 0, lines = linesOf(subscription), ...more } = {},
+    {
+      amount,
+      card = "card_a",
+      credit = 0,
+      lines = linesOf(subscription),
+      at = 1_800_000_000 + count,
+      ...more
+    } = {},
   ) {
     if (amount !== undefined) {
       lines = lines.slice(0, 1);
@@ -153,7 +163,7 @@ export function stripeAccount() {
       status: "paid",
       amount_paid: bill.total - credit,
       customer: subscription.customer,
-      status_transitions: { paid_at: 1_800_000_000 + count },
+      status_transitions: { paid_at: at },
       parent: {
         subscription_details: { subscription: subscription.id, metadata: subscription.metadata },
       },
@@ -169,6 +179,7 @@ export function stripeAccount() {
     const made = {
       id: id("ch"),
       object: "charge",
+      created: invoice.status_transitions.paid_at,
       amount,
       amount_refunded: 0,
       refunded: false,

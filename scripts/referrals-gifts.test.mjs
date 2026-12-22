@@ -4,7 +4,7 @@ import { createReferrals } from "../packages/sdk/dist/referrals.js";
 import { earned, email, reward } from "./fixtures/referral-earned.mjs";
 
 /** Every way a reward is given. */
-const kinds = ["dollars", "credits"];
+const kinds = ["months", "dollars", "credits"];
 const refund = ({ account, invoice }) => account.refund(account.chargeOf(invoice.id));
 
 test("while a payment is disputed its reward waits, and a lost dispute ends it", async (t) => {
@@ -266,7 +266,7 @@ test("a credit is given once, wherever giving it is interrupted", async (t) => {
         // Stripe forgets its idempotency keys after a day.
         if (days) one.account.state.answers.clear();
         assert.equal(await one.ask(undefined, restarted(one)), "given", what);
-        assert.equal(one.credit(), 1000, what);
+        assert.equal(one.credit(), kind === "months" ? 19_000 : 1000, what);
         assert.equal(one.account.state.balance.length, 1, what);
         assert.equal(await one.ask(), "given");
         assert.equal(one.mine.answers.filter((answer) => answer === "given").length, 1);
@@ -390,14 +390,6 @@ test("a customer’s reward is never given without a Stripe client to check the 
     assert.match(one.logs[0], /stripe_client_required/);
     assert.equal(one.credit(), 0);
   }
-});
-
-test("a reward in months waits, and the log says so", async (t) => {
-  const one = await earned(t, reward("months"));
-  one.subscribes();
-  assert.equal(await one.ask(), "failed");
-  assert.match(one.logs[0], /tried again later \(months, rfg_/);
-  assert.equal(one.credit(), 0);
 });
 
 test("gifts that make no sense are left alone", async (t) => {

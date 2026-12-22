@@ -513,14 +513,22 @@ export class Referrals {
     try {
       const given: GiftOutcome = this.isTestCustomer(gift.personId)
         ? { status: "given" }
-        : await within(giveGift(checkedGift(gift), { ...this.options, stripe }), 15_000);
-      const why = given.status === "later" ? waitingFor[given.reason] : undefined;
-      if (given.status === "later" && why)
-        this.report(why, new ReferralsError(given.reason), giftId);
+        : await within(
+            giveGift(checkedGift(gift), { ...this.options, stripe, live: this.mode === "live" }),
+            15_000,
+          );
       outcome = given;
+      if (given.status === "later") {
+        const { status, reason, log = waitingFor[reason] } = given;
+        if (log) this.report(log, new ReferralsError(reason), giftId);
+        outcome = { status, reason };
+      }
     } catch (error) {
+      const unpriced = error instanceof ReferralsError && error.code === "price_unknown";
       this.report(
-        "A reward wasn’t given. It’s tried again later",
+        unpriced
+          ? "A reward in months is waiting, because that subscription has no fixed price to take a month of"
+          : "A reward wasn’t given. It’s tried again later",
         error,
         giftId,
         "app_unavailable",
