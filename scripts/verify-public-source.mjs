@@ -65,6 +65,8 @@ const allowedPaths = [
   /^packages\/(?:sdk|next)\/(?:LICENSE|README\.md|package\.json|build\.mjs|tsconfig\.build\.json)$/,
   /^packages\/(?:sdk|next)\/(?:src\/[a-z0-9-]+\.tsx?|bin\/[a-z0-9-]+\.(?:mjs|json))$/,
   /^packages\/next\/guides\/[a-z0-9-]+\.md$/,
+  // The referral widget's source, which the CLI writes into an app.
+  /^packages\/sdk\/templates\/[a-z0-9.-]+\.(?:ts|tsx|css)$/,
   // The unscoped `commish` launcher: outside the workspace, released after the pair.
   /^launcher\/(?:LICENSE|README\.md|package\.json|bin\/commish\.mjs)$/,
 ];
@@ -151,9 +153,9 @@ export function archiveFiles(compressed) {
     const name = field(0, 100),
       size = Number.parseInt(field(124, 12).trim(), 8);
     const mode = Number.parseInt(field(100, 8).trim(), 8);
-    // Only the manifest, documentation, built output, flat CLI modules and shipped guides.
+    // Only the manifest, documentation, built output, flat CLI modules, shipped guides and templates.
     assert(
-      /^package\/(?:package\.json|README\.md|LICENSE|dist\/[a-zA-Z0-9_.-]+|bin\/[a-z0-9-]+\.(?:mjs|json)|guides\/[a-z-]+\.md)$/.test(
+      /^package\/(?:package\.json|README\.md|LICENSE|dist\/[a-zA-Z0-9_.-]+|bin\/[a-z0-9-]+\.(?:mjs|json)|guides\/[a-z-]+\.md|templates\/[a-z0-9.-]+\.(?:ts|tsx|css))$/.test(
         name,
       ) && !files.has(name),
       "unsafe archive entry",

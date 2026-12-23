@@ -74,7 +74,9 @@ export function normalizePackage(files, dir, manifest, original, work, run, pars
         return [`package/dist/${stem}.js`, `package/dist/${stem}.d.ts`];
       }),
     ...[...files.keys()]
-      .filter((name) => name.startsWith(`${dir}/bin/`) || name.startsWith(`${dir}/guides/`))
+      .filter((name) =>
+        ["bin", "guides", "templates"].some((part) => name.startsWith(`${dir}/${part}/`)),
+      )
       .map((name) => `package/${name.slice(dir.length + 1)}`),
   ].sort();
   assert.deepEqual([...original.keys()].sort(), wanted, "unexpected release member inventory");
@@ -95,7 +97,8 @@ export function normalizePackage(files, dir, manifest, original, work, run, pars
     if (
       ["package/LICENSE", "package/README.md"].includes(name) ||
       name.startsWith("package/bin/") ||
-      name.startsWith("package/guides/")
+      name.startsWith("package/guides/") ||
+      name.startsWith("package/templates/")
     )
       assert(
         data.equals(files.get(`${dir}/${name.slice(8)}`).data),

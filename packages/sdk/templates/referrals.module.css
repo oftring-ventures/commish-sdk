@@ -1,0 +1,595 @@
+/* Added by “commish add referrals”. It’s yours: change anything here.
+   Colours, corners and type come from your app’s own variables where it has them. */
+.widget,
+.invitation,
+.loading {
+  --rw-bg: var(--card, var(--background, Canvas));
+  --rw-fg: var(--card-foreground, var(--foreground, CanvasText));
+  --rw-accent: var(--primary, var(--rw-fg));
+  --rw-on: var(--primary-foreground, var(--rw-bg));
+  --rw-muted: color-mix(in oklab, var(--rw-fg) 68%, var(--rw-bg));
+  --rw-line: var(--border, color-mix(in oklab, var(--rw-fg) 16%, var(--rw-bg)));
+  --rw-tint: color-mix(in oklab, var(--rw-accent) 9%, var(--rw-bg));
+  --rw-radius: max(var(--radius, 10px), 0px);
+  --rw-page: var(--background, Canvas);
+  --rw-ink: var(--foreground, CanvasText);
+  --rw-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+/* As strong as one class, so every rule below wins over it and your app’s element
+   styles don’t. */
+.widget :where(*),
+.invitation :where(*) {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+.widget {
+  container-type: inline-size;
+  box-sizing: border-box;
+  color: var(--rw-fg);
+  background: var(--rw-bg);
+  border: 1px solid var(--rw-line);
+  border-radius: calc(var(--rw-radius) * 1.4);
+  text-align: left;
+}
+.card {
+  padding: 24px;
+}
+.loading {
+  color: var(--rw-muted);
+  font-size: 15px;
+}
+.top {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+.title {
+  font: inherit;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.lead {
+  margin-top: 4px;
+  color: var(--rw-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--rw-tint);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0;
+  vertical-align: 2px;
+}
+.earned {
+  flex: none;
+  max-width: 45%;
+  color: var(--rw-muted);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: right;
+}
+.earned b {
+  display: block;
+  color: var(--rw-fg);
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  line-height: 1.1;
+}
+.earned span {
+  display: block;
+}
+
+.link {
+  display: flex;
+  gap: 8px;
+}
+.url {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  overflow: hidden;
+  padding: 0 14px;
+  border-radius: var(--rw-radius);
+  background: var(--rw-tint);
+  font-size: 15px;
+}
+.url > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.url b {
+  font-weight: 700;
+}
+.url::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 30%,
+    color-mix(in oklab, var(--rw-accent) 34%, transparent) 50%,
+    transparent 70%
+  );
+  content: "";
+  pointer-events: none;
+  translate: -100% 0;
+}
+.url[data-copied]::after {
+  transition: translate 700ms var(--rw-ease);
+  translate: 100% 0;
+}
+.button,
+.go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--rw-radius);
+  background: var(--rw-accent);
+  color: var(--rw-on);
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: background 120ms;
+}
+.button {
+  min-width: 128px;
+  white-space: nowrap;
+}
+.button:hover,
+.go:hover {
+  background: color-mix(in oklab, var(--rw-accent) 88%, var(--rw-bg));
+}
+.share {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.share > * {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  border: 1px solid var(--rw-line);
+  border-radius: var(--rw-radius);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  text-decoration: none;
+  transition: background 120ms;
+}
+.share > *:hover {
+  background: var(--rw-tint);
+}
+.widget :is(a, button):focus-visible,
+.go:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 3px;
+}
+
+.empty,
+.more {
+  padding-top: 20px;
+  color: var(--rw-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.more {
+  padding-top: 14px;
+}
+.list {
+  display: grid;
+  gap: 26px;
+  margin-top: 26px;
+  list-style: none;
+}
+.face {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 99px;
+  background: var(--rw-tint);
+  color: var(--rw-fg);
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.who {
+  display: grid;
+  grid-template-columns: 30px minmax(0, auto) 1fr;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.who b {
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+.who > span:last-child {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.days {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  height: 30px;
+  margin-top: 12px;
+}
+.days i {
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--rw-line);
+}
+.days i[data-on] {
+  background: var(--rw-accent);
+}
+.days i[data-mark] {
+  height: 30px;
+}
+.key {
+  position: relative;
+  height: 38px;
+  margin-top: 8px;
+  color: var(--rw-muted);
+  font-size: 13px;
+  line-height: 1.4;
+  list-style: none;
+}
+.key li {
+  position: absolute;
+  left: calc(var(--x) * 100%);
+  display: grid;
+  justify-items: center;
+  translate: calc(var(--x) * -100%) 0;
+  white-space: nowrap;
+}
+.key li:first-child {
+  justify-items: start;
+}
+.key li:last-child {
+  justify-items: end;
+}
+.key b {
+  font-weight: 550;
+}
+.key li[data-on] b {
+  color: var(--rw-fg);
+  font-weight: 650;
+}
+.done {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rw-line);
+  color: var(--rw-muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.faces {
+  display: flex;
+}
+.faces i {
+  box-shadow: 0 0 0 2px var(--rw-bg);
+}
+.faces i + i {
+  margin-left: -9px;
+}
+.done b {
+  color: var(--rw-fg);
+  font-weight: 650;
+}
+.powered {
+  margin-top: 18px;
+  color: var(--rw-muted);
+  font-size: 12px;
+}
+.powered span {
+  color: var(--rw-fg);
+  font-weight: 650;
+}
+
+/* The page form */
+.page {
+  max-width: 860px;
+  margin: 0 auto;
+  overflow: hidden;
+}
+.hero {
+  padding: 56px 48px 48px;
+  background: var(--rw-tint);
+}
+.hero h1 {
+  max-width: 16ch;
+  font: inherit;
+  font-size: clamp(30px, 6cqi, 46px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.06;
+  text-wrap: balance;
+}
+.hero > p {
+  max-width: 44ch;
+  margin: 16px 0 26px;
+  font-size: 17px;
+  line-height: 1.5;
+}
+.wide {
+  max-width: 560px;
+}
+.hero .url,
+.hero .share > * {
+  background: var(--rw-bg);
+}
+.columns {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 40px;
+  padding: 32px 48px 12px;
+}
+.sum .earned {
+  max-width: none;
+  font-size: 15px;
+  text-align: left;
+}
+.sum .earned b {
+  margin-bottom: 8px;
+  font-size: 48px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.page .powered {
+  padding: 0 48px 24px;
+}
+@container (max-width: 560px) {
+  .hero {
+    padding: 32px 20px;
+  }
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+    padding: 24px 20px 0;
+  }
+  .page .powered {
+    padding: 0 20px 20px;
+  }
+}
+@container (max-width: 420px) {
+  .link {
+    flex-wrap: wrap;
+  }
+  .url {
+    flex-basis: 100%;
+  }
+  .button {
+    flex: 1;
+  }
+}
+@container (max-width: 400px) {
+  .top {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .top .earned {
+    max-width: none;
+    text-align: left;
+  }
+  .top .earned :is(b, span) {
+    display: inline;
+    margin-right: 5px;
+  }
+  .share > * {
+    font-size: 13px;
+  }
+  .share > * > svg {
+    display: none;
+  }
+  .who {
+    grid-template-columns: 30px 1fr;
+  }
+  .who > span:last-child {
+    grid-column: 2;
+    margin-top: -8px;
+    color: var(--rw-muted);
+    text-align: left;
+  }
+  .days i {
+    width: 2px;
+  }
+}
+@media (max-width: 480px) {
+  .card {
+    padding: 18px;
+  }
+}
+
+/* The friend’s page */
+.invitation {
+  box-sizing: border-box;
+  display: grid;
+  align-content: center;
+  width: 100%;
+  min-height: min(100svh, 760px);
+  padding: 32px clamp(20px, 4vw, 48px) 64px;
+  background: var(--rw-page);
+  color: var(--rw-ink);
+}
+.invite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 40px clamp(24px, 6vw, 96px);
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+.stack {
+  position: relative;
+  flex: 0 1 380px;
+  aspect-ratio: 1;
+  min-width: 240px;
+}
+.sheet {
+  position: absolute;
+  inset: 7%;
+  border: 1px solid var(--rw-line);
+  border-radius: calc(var(--rw-radius) * 1.8);
+  background: color-mix(in oklab, var(--rw-accent) 22%, var(--rw-bg));
+  box-shadow: 0 24px 48px -32px rgb(0 0 0 / 0.5);
+  animation: deal 900ms var(--rw-ease) both;
+  rotate: 7deg;
+  translate: 16px 10px;
+}
+.sheet:nth-child(2) {
+  background: var(--rw-tint);
+  animation-delay: 80ms;
+  rotate: -5deg;
+  translate: -10px 4px;
+}
+.sheet:last-child {
+  display: flex;
+  flex-direction: column;
+  padding: clamp(20px, 9%, 32px);
+  background: var(--rw-bg);
+  color: var(--rw-fg);
+  animation-delay: 170ms;
+  rotate: 1.2deg;
+  translate: none;
+}
+@keyframes deal {
+  from {
+    opacity: 0;
+    rotate: 0deg;
+    translate: 0 70px;
+  }
+}
+.sheet .face {
+  width: 44px;
+  height: 44px;
+  background: var(--rw-accent);
+  color: var(--rw-on);
+  font-size: 18px;
+}
+.sheet p {
+  margin-top: 14px;
+  color: var(--rw-muted);
+  font-size: 15px;
+}
+.sheet p + p {
+  max-width: 11ch;
+  margin-top: 2px;
+  color: var(--rw-fg);
+  font-size: clamp(24px, 2.6vw, 32px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+.sheet p + p + p {
+  max-width: none;
+  margin-top: auto;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.copy {
+  flex: 0 1 520px;
+  min-width: min(100%, 300px);
+}
+.copy h1 {
+  font: inherit;
+  font-size: clamp(32px, 4.4vw, 52px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.06;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.copy > p {
+  max-width: 42ch;
+  margin: 18px 0 28px;
+  font-size: 17px;
+  line-height: 1.55;
+}
+.copy .small {
+  margin: 14px 0 0;
+  color: color-mix(in oklab, var(--rw-ink) 68%, var(--rw-page));
+  font-size: 14px;
+}
+.go {
+  min-height: 52px;
+  padding: 12px 26px;
+  font-size: 17px;
+}
+@media (max-width: 720px) {
+  .invitation {
+    align-content: start;
+  }
+  .stack {
+    flex-basis: 280px;
+  }
+  .copy {
+    flex-basis: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    animation: none;
+  }
+  .url[data-copied]::after,
+  .button,
+  .go,
+  .share > * {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .days i[data-on] {
+    background: CanvasText;
+  }
+}
+
+/* For screen readers only: what the copy button just did. */
+.link .heard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
