@@ -486,13 +486,53 @@ function repeats(options) {
   if (known && !known.has("idempotencyKey")) return null;
   return `It ${known ? "passes" : "may pass"} an idempotencyKey. Wrapped, the fields can differ between two clicks, and Stripe refuses a key that comes back with other fields, so make a new key for each click.`;
 }
-export function editCheckout({ code, path, program, parse, lib }) {
-  if (uses(program, "withReferral")) return present;
-  const calls = checkoutCalls(program).filter(
-    ({ node }) => !["payment", "setup"].includes(modeOf(node.arguments[0])),
+/** Whether the fields of a checkout went through withReferral, there or on the way to it. */
+function wrapsFields(program, { node, parents }) {
+  const wraps = (inside) => callsTo(inside, "withReferral").length > 0;
+  const [fields] = node.arguments;
+  if (!fields) return false;
+  if (wraps(fields)) return true;
+  const scopes = [program, ...parents.filter((parent) => functions.has(parent.type))].reverse();
+  let known = false;
+  for (const { name } of new Set(findAll(fields, (item) => isName(item)).map((item) => item.node)))
+    for (const scope of scopes) {
+      const made = findAll(
+        scope,
+        (item) =>
+          (["VariableDeclarator", "FunctionDeclaration"].includes(item.type) &&
+            isName(item.id, name)) ||
+          (item.type === "AssignmentExpression" && isName(item.left, name)),
+      );
+      if (!made.length) continue;
+      if (made.some((item) => wraps(item.node))) return true;
+      known ||= isName(fields, name);
+      break;
+    }
+  // Fields from somewhere else may be wrapped where this file calls withReferral for no checkout.
+  return (
+    !known &&
+    modeOf(fields) === undefined &&
+    callsTo(program, "withReferral").some(
+      (call) => !checkoutCalls(program).some((other) => call.parents.includes(other.node)),
+    )
   );
+}
+export function editCheckout({ code, path, program, parse, lib }) {
+  const wrapping = uses(program, "withReferral");
+  const calls = checkoutCalls(program).filter(
+    (call) =>
+      !["payment", "setup"].includes(modeOf(call.node.arguments[0])) &&
+      !(wrapping && wrapsFields(program, call)),
+  );
+  if (wrapping && !calls.length) return present;
+  const answer = checkoutEdits({ code, path, program, parse, lib, calls, wrapping });
+  if (!wrapping || answer.status === "changed") return answer;
+  const why = ["Another checkout in this file is wrapped already, but not every one.", answer.why];
+  return { ...answer, why: why.filter(Boolean).join(" ") };
+}
+function checkoutEdits({ code, path, program, parse, lib, calls, wrapping }) {
   if (
-    mentions(program, "withReferral") ||
+    (!wrapping && mentions(program, "withReferral")) ||
     hasDirective(program, "use client") ||
     onEdge(program) ||
     !calls.length
@@ -501,7 +541,13 @@ export function editCheckout({ code, path, program, parse, lib }) {
   const [why] = calls.map(({ node }) => repeats(node.arguments[1])).filter(Boolean);
   if (why) return { ...unrecognized, why };
   const style = styleOf(code, program);
-  const edits = [importEdit(code, program, style, "withReferral", importPath(path, lib))];
+  const imported = findAll(
+    program,
+    (node) => node.type === "ImportSpecifier" && isName(node.local, "withReferral"),
+  ).length;
+  const edits = imported
+    ? []
+    : [importEdit(code, program, style, "withReferral", importPath(path, lib))];
   for (const { node, parents } of calls) {
     const [fields] = node.arguments;
     const client = clientText(code, node.callee.object.object.object);

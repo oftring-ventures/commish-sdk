@@ -320,7 +320,8 @@ export function readProject(root, { name } = {}) {
     const base = config
       ? findAll(
           config.program,
-          (node) => node.type === "ObjectProperty" && node.key?.name === "basePath",
+          (node) =>
+            node.type === "ObjectProperty" && (node.key.name ?? node.key.value) === "basePath",
         )
       : [];
     if (base.some(({ node }) => node.value.value !== ""))

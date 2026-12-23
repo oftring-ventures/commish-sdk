@@ -28,7 +28,10 @@ function literal(node) {
   if (node?.type === "ArrayExpression") return node.elements.map(literal);
   return node?.value;
 }
-/** The short names of tsconfig.json and package.json, as [pattern, targets]. */
+/**
+ * The short names of tsconfig.json and package.json, as [pattern, targets]. As in
+ * TypeScript, a name without a star comes first, then the one with the most before it.
+ */
 function aliasesOf({ paths, manifest, readText, parse }) {
   const found = [];
   let base = null;
@@ -55,8 +58,10 @@ function aliasesOf({ paths, manifest, readText, parse }) {
     const file = typeof target === "string" ? target : target?.default;
     if (typeof file === "string") found.push([name, [posix.join(".", file)]]);
   }
-  if (base !== null) found.push(["*", [posix.join(base, "*")]]);
-  return found;
+  const before = ([pattern]) => (pattern.includes("*") ? pattern.indexOf("*") : Infinity);
+  // Sorted by comparing, as Infinity - Infinity isn't a number.
+  found.sort((a, b) => (before(a) === before(b) ? 0 : before(b) > before(a) ? 1 : -1));
+  return { names: found, base: base === null ? [] : [["*", [posix.join(base, "*")]]] };
 }
 
 function importsOf(program) {
@@ -87,17 +92,17 @@ export function reachedFiles({ paths, manifest, appRoot, source, readText, parse
   };
   const resolve = (from, name) => {
     if (name.startsWith(".")) return file(posix.join(posix.dirname(from), name));
-    for (const [pattern, targets] of aliases) {
+    const fits = ([pattern]) => {
       const [start, end] = pattern.split("*");
-      const fits =
-        end === undefined
-          ? name === pattern
-          : name.length >= start.length + end.length &&
-            name.startsWith(start) &&
-            name.endsWith(end);
-      if (!fits) continue;
+      return end === undefined
+        ? name === pattern
+        : name.length >= start.length + end.length && name.startsWith(start) && name.endsWith(end);
+    };
+    // Only the first name that fits counts. After it comes the folder names start from.
+    for (const [pattern, targets] of [...aliases.names.filter(fits).slice(0, 1), ...aliases.base]) {
+      const [start, end] = pattern.split("*");
       const rest = end === undefined ? "" : name.slice(start.length, name.length - end.length);
-      const hit = targets.map((target) => file(target.replace("*", () => rest))).find(Boolean);
+      const hit = targets.map((target) => file(target.replaceAll("*", () => rest))).find(Boolean);
       if (hit) return hit;
     }
     return undefined;

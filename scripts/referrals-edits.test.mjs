@@ -458,6 +458,54 @@ export async function buy() {
   ]);
 });
 
+test("a second checkout in a file that already wraps one is found too", () => {
+  const file = (first, second, more = "") =>
+    `import { stripe } from "s";
+import { withReferral } from "../../lib/referrals";
+
+export async function monthly(fields) {
+  ${first}
+}
+export async function yearly(fields) {
+  ${second}
+}
+${more}`;
+  const create = (fields) => `return stripe.checkout.sessions.create(${fields});`;
+  const wrapped = create('await withReferral({ mode: "subscription", line_items }, stripe)');
+  const plain = create('{ mode: "subscription", line_items }');
+  accepts(editCheckout, checkout, file(wrapped, plain), file(wrapped, wrapped));
+  accepts(editCheckout, checkout, file(plain, wrapped), file(wrapped, wrapped));
+
+  // Wrapped in some other way, so nothing is left to do.
+  const before = `const params = await withReferral({ mode: "subscription" }, stripe);\n  `;
+  const helper =
+    'const fieldsFor = (plan) => withReferral({ mode: "subscription", ...plan }, stripe);\n';
+  for (const code of [
+    file(wrapped, `${before}${create("params")}`),
+    file(wrapped, `${before}${create("{ ...params, locale }")}`),
+    file(
+      wrapped,
+      `let params;\n  params = await withReferral(fields, stripe);\n  ${create("params")}`,
+    ),
+    file(wrapped, create("await fieldsFor(plan)"), helper),
+    file(wrapped, create("fields"), "yearly(await withReferral(plan, stripe));\n"),
+    file(wrapped, create('{ mode: "payment" }')),
+  ])
+    assert.deepEqual(run(editCheckout, checkout, code), { status: "present" }, code);
+
+  // Not wrapped, and not a shape that can be edited, so it is said instead.
+  for (const code of [
+    file(wrapped, create("fields")),
+    file(wrapped, create("")),
+    file(wrapped, `const params = { mode: "subscription" };\n  ${create("params")}`),
+    file(`${before}${create("params")}`, `const params = plan();\n  ${create("params")}`),
+  ]) {
+    const answer = run(editCheckout, checkout, code);
+    assert.equal(answer.status, "unrecognized", code);
+    assert.match(answer.why, /^Another checkout in this file is wrapped already/);
+  }
+});
+
 test("a checkout with an idempotency key is left alone, and says why", () => {
   const body = (options) =>
     `import { stripe } from "s";\nexport async function buy(id, options) {\n  return stripe.checkout.sessions.create({ mode: "subscription", line_items }${options});\n}\n`;

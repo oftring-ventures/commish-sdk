@@ -207,7 +207,15 @@ test("every instruction, followed as it is printed, ticks its step", (t) => {
       const own = todo.file === null || elsewhere;
       const path = own ? `server/followed-${i}.tsx` : todo.file;
       if (own) app.write(`app/follow-${i}/page.tsx`, `import "../../server/followed-${i}";\n`);
-      app.write(path, `${imported}\n${own ? "" : app.read(todo.file)}${line}\n`);
+      // The checkout that is there gets wrapped. A second one beside it would leave it as it was.
+      const wrapped = /^ *return stripe\.checkout.*$/m;
+      const before = own ? "" : app.read(todo.file);
+      app.write(
+        path,
+        wrapped.test(before)
+          ? `${imported}\n${before.replace(wrapped, () => call.replace(" … ", " "))}`
+          : `${imported}\n${before}${line}\n`,
+      );
     }
     const { plan } = planFor(app);
     assert.deepEqual(left(plan), [], what);
@@ -253,10 +261,11 @@ test("projects this can’t work in stop with a reason", (t) => {
   rmSync(join(pages.root, "app"), { recursive: true });
   stops(pages, "app_router_missing");
   stops(referralsApp(t, { files: { "app/layout.tsx": null } }), "root_layout_missing");
-  stops(
-    referralsApp(t, { files: { "next.config.ts": 'export default { basePath: "/docs" };\n' } }),
-    "base_path_unsupported",
-  );
+  for (const key of ["basePath", '"basePath"', '["basePath"]'])
+    stops(
+      referralsApp(t, { files: { "next.config.ts": `export default { ${key}: "/docs" };\n` } }),
+      "base_path_unsupported",
+    );
   stops(referralsApp(t, { files: { "package.json": "{" } }), "invalid_package_json");
 });
 
@@ -396,6 +405,23 @@ test("only code the app runs is edited, and the rest gets the instruction", (t) 
   ]) {
     const files = { ...none, ...more, "server/pay/buy.ts": buy, "app/buy/actions.ts": `${line}\n` };
     assert(edited(referralsApp(t, { files })).includes("server/pay/buy.ts"), line);
+  }
+  // The most specific short name wins, wherever it stands in the list.
+  const names = (paths) => JSON.stringify({ compilerOptions: { baseUrl: ".", paths } });
+  for (const paths of [
+    { "@/*": ["src/*"], "@/pay/*": ["pay/*"] },
+    { "@/pay/*": ["pay/*"], "@/*": ["src/*"] },
+    { "@/pay/*": ["src/pay/*"], "@/pay/buy": ["pay/buy"] },
+  ]) {
+    const files = {
+      ...none,
+      "tsconfig.json": names(paths),
+      "src/pay/buy.ts": buy,
+      "pay/buy.ts": buy,
+      "app/buy/actions.ts": 'import { buy } from "@/pay/buy";\n',
+    };
+    const found = edited(referralsApp(t, { files })).filter((path) => path.endsWith("pay/buy.ts"));
+    assert.deepEqual(found, ["pay/buy.ts"], names(paths));
   }
   const types = {
     ...none,
