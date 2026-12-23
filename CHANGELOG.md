@@ -20,7 +20,8 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   Customers get months and dollars as credit on their Stripe balance. A friend gets free
   months as a trial and dollars as a coupon, or as credit where a coupon can't be used.
   Any other reward calls a function you write. Each payment of a friend is reported with
-  its amount and currency, and so is what goes back later.
+  its amount and currency, and so is what goes back later. With a Live key, everything
+  stays quiet until someone presses Go Live in Commish.
 
 ### Security
 
