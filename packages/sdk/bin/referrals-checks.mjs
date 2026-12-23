@@ -74,16 +74,18 @@ function runTool(command, args, { timeout, signal, cwd, input, env: own }) {
 }
 export const systemTools = { onPath, runTool };
 
-/** The addresses this app could be at, the likeliest first. */
+/** The addresses this app could be at, the likeliest first, and whether it names its port. */
 function candidates({ manifest }, environment) {
   const script = String(manifest.scripts?.[startScript(manifest)] ?? "");
   const port =
     /(?:\s-p|--port)[\s=]*(\d{2,5})\b/.exec(script)?.[1] ??
     /\bPORT=(\d{2,5})\b/.exec(script)?.[1] ??
     /^\d{2,5}$/.exec(process.env.PORT ?? environment.get("PORT")?.value ?? "")?.[0];
-  return [...new Set([port ?? "3000", "3000", "3001", "3002", "3003"])].map(
-    (value) => `http://localhost:${value}`,
-  );
+  const ports = new Set([port ?? "3000", "3000", "3001", "3002", "3003"]);
+  return {
+    isNamed: Boolean(port),
+    origins: [...ports].map((value) => `http://localhost:${value}`),
+  };
 }
 
 /** The name of the app's own script that starts it, if there is one. */
@@ -155,12 +157,11 @@ export function createChecks(
         if (text.length > 2_097_152) break;
       }
       const mode = /data-referrals="([a-z]+)"/.exec(text)?.[1] ?? null;
-      // Another project of theirs can be running, with referrals of its own.
+      // Another project of theirs can be running, with referrals of its own. This one has a
+      // Test key, so one in Live is never it.
       const key = environment().get(keyName)?.value;
-      const other =
-        mode === "test" &&
-        key &&
-        !text.includes(`data-project="${createReferrals({ key }).project}"`);
+      const isOurs = () => text.includes(`data-project="${createReferrals({ key }).project}"`);
+      const other = key && (mode === "live" || (mode === "test" && !isOurs()));
       return { status: response.status, mode: other ? null : mode };
     } catch {
       return null;
@@ -168,7 +169,9 @@ export function createChecks(
   }
   /** Finds the app by its own friend's page, since any port can hold another app. */
   async function findApp() {
-    const origins = appUrl ? [appUrl] : candidates(project, environment());
+    const { isNamed, origins } = appUrl
+      ? { isNamed: true, origins: [appUrl] }
+      : candidates(project, environment());
     if (found) {
       const answer = await open(found, `/i/${code}`);
       if (answer?.mode === "test") return { origin: found, answer };
@@ -178,7 +181,8 @@ export function createChecks(
     );
     const best =
       answers.find(({ answer }) => answer?.mode === "test") ??
-      answers.find(({ answer }) => answer?.mode) ??
+      // Without a key it can be any project's, so it has to be where this one starts.
+      answers.slice(0, isNamed ? 1 : undefined).find(({ answer }) => answer?.mode) ??
       answers.slice(0, 1).find(({ answer }) => answer);
     found = best?.answer.mode ? best.origin : (appUrl ?? null);
     return best ?? null;
