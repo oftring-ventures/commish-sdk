@@ -1,0 +1,126 @@
+import { randomBytes } from "node:crypto";
+import { CliError } from "./cli-http.mjs";
+import { environmentFiles, everyValue, parseEnvironment } from "./referrals-project.mjs";
+import {
+  readSetupFile,
+  removeSetupFile,
+  replaceSetupFile,
+  writeSetupFile,
+} from "./setup-files.mjs";
+import { protectPrivateState } from "./setup-progress.mjs";
+
+const stop = (code, detail) => {
+  throw new CliError(code, detail);
+};
+const path = ".commish/referrals/setup.json";
+const envFile = ".env.local";
+export const keyName = "COMMISH_REFERRALS_KEY";
+export const urlName = "COMMISH_API_URL";
+const testKey = /^cm_test_rk_[A-Za-z0-9_-]{43}$/;
+
+function readEnv(root) {
+  try {
+    return readSetupFile(root, envFile);
+  } catch (error) {
+    if (error.message === "setup_file_missing") return null;
+    throw error;
+  }
+}
+/** The Test key the project already has, or null. Anything else in its place stops. */
+export function savedKey(root) {
+  const live = [
+    ...everyValue(root),
+    { name: keyName, value: process.env[keyName], file: "your shell" },
+  ].find(({ name, value }) => name === keyName && /^cm_live_/.test(value ?? ""));
+  if (live) stop("live_key_found", { file: live.file });
+  const value = parseEnvironment(readEnv(root) ?? "").get(keyName);
+  if (!value) return null;
+  if (!testKey.test(value)) stop("invalid_saved_key");
+  return value;
+}
+
+/**
+ * Stops when the app would read another key or address than the ones saved here. Next.js
+ * takes what your shell has first, then .env.development.local, and only then .env.local.
+ */
+export function checkValues(root, server, defaultServer) {
+  const [first, ...others] = environmentFiles;
+  const inFiles = (name, files) => everyValue(root, files).find((item) => item.name === name);
+  const winner = (name) =>
+    process.env[name] === undefined
+      ? inFiles(name, [first])
+      : { value: process.env[name], file: "your shell" };
+  const address = `${server}/api/v1`;
+  const isAddress = ({ value }) => value.replace(/\/$/, "") === address;
+  const key = winner(keyName);
+  if (key && key.value !== inFiles(keyName, [envFile])?.value)
+    stop("env_value_shadowed", { name: keyName, file: key.file });
+  const url = winner(urlName);
+  if (url && !isAddress(url)) stop("env_value_shadowed", { name: urlName, file: url.file });
+  // Another server than Commish's own is written to .env.local, which overrules the rest.
+  const rest = server === defaultServer && !url ? inFiles(urlName, others) : null;
+  if (rest && !isAddress(rest)) stop("env_value_conflict", { name: urlName, file: rest.file });
+}
+
+/** This project's key and name, from an earlier run. The key is made once. */
+export function readState(root) {
+  let text;
+  try {
+    text = readSetupFile(root, path, { privateFile: true });
+  } catch (error) {
+    if (error.message === "setup_file_missing") return null;
+    throw error;
+  }
+  try {
+    const state = JSON.parse(text);
+    if (
+      state.version === 1 &&
+      testKey.test(state.key) &&
+      typeof state.projectName === "string" &&
+      typeof state.server === "string"
+    )
+      return state;
+  } catch {
+    // Handled below, with every other unreadable state.
+  }
+  stop("invalid_setup_progress");
+}
+export function startState(root, { projectName, server }) {
+  protectPrivateState(root);
+  const state = {
+    version: 1,
+    key: savedKey(root) ?? `cm_test_rk_${randomBytes(32).toString("base64url")}`,
+    projectName,
+    server,
+  };
+  try {
+    writeSetupFile(root, path, `${JSON.stringify(state)}\n`, { privateFile: true });
+    return state;
+  } catch (error) {
+    // Another run got there first: both go on with its key.
+    if (error.message === "setup_file_conflict") return readState(root);
+    throw error;
+  }
+}
+export const clearState = (root) => removeSetupFile(root, path);
+
+/** The file's text with one more value. An empty one is filled in; others stay. */
+function withValue(text, name, value) {
+  const current = parseEnvironment(text).get(name);
+  if (current === value) return text;
+  if (current) stop("env_value_conflict", { name, file: envFile });
+  const empty = new RegExp(`^([ \\t]*(?:export[ \\t]+)?${name}[ \\t]*=).*$`, "m");
+  if (empty.test(text)) return text.replace(empty, (_, start) => `${start}${value}`);
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  return `${text}${text && !text.endsWith("\n") ? eol : ""}${name}=${value}${eol}`;
+}
+/** Saves the key where Next.js reads it. Answers whether anything changed. */
+export function saveKey(root, { key, server }, defaultServer) {
+  const before = readEnv(root);
+  let after = withValue(before ?? "", keyName, key);
+  if (server !== defaultServer) after = withValue(after, urlName, `${server}/api/v1`);
+  if (after === before) return false;
+  if (before === null) writeSetupFile(root, envFile, after, { privateFile: true });
+  else replaceSetupFile(root, envFile, before, after);
+  return true;
+}

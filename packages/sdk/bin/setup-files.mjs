@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   constants,
   fstatSync,
@@ -11,6 +12,7 @@ import {
   openSync,
   readSync,
   realpathSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -20,7 +22,7 @@ const fail = (code) => {
   throw new Error(code);
 };
 const limit = 65_536;
-function targetPath(root, filename, createParents) {
+function targetPath(root, filename, createParents, directoryMode = 0o700) {
   if (typeof filename !== "string" || !filename || isAbsolute(filename)) fail("unsafe_file_path");
   const base = realpathSync(root),
     target = resolve(base, filename),
@@ -32,7 +34,7 @@ function targetPath(root, filename, createParents) {
     parent = join(parent, part);
     if (createParents) {
       try {
-        mkdirSync(parent, { mode: 0o700 });
+        mkdirSync(parent, { mode: directoryMode });
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
       }
@@ -145,11 +147,16 @@ export function readSetupFile(
 
 // Publish a completely written file exclusively. Existing custom content is
 // never replaced, even when another process wins the creation race.
-export function writeSetupFile(root, filename, body, { privateFile = false } = {}) {
+export function writeSetupFile(
+  root,
+  filename,
+  body,
+  { privateFile = false, directoryMode = 0o700 } = {},
+) {
   let temporary, fd;
   try {
     if (typeof body !== "string" || Buffer.byteLength(body) > limit) fail("invalid_setup_file");
-    const { target, local } = targetPath(root, filename, true);
+    const { target, local } = targetPath(root, filename, true, directoryMode);
     try {
       if (readFile(target, privateFile) !== body) fail("setup_file_conflict");
       return { path: local, written: false };
@@ -184,5 +191,50 @@ export function writeSetupFile(root, filename, body, { privateFile = false } = {
         unlinkSync(temporary);
       } catch {}
     }
+  }
+}
+
+// Change a file only while it still holds exactly what the change was made from.
+// The new content is written beside it and swapped in whole, with the same mode.
+export function replaceSetupFile(root, filename, before, body) {
+  let temporary, fd;
+  try {
+    if (typeof body !== "string" || Buffer.byteLength(body) > 1_048_576) fail("invalid_setup_file");
+    const { target, local } = targetPath(root, filename, false);
+    if (readFile(target, false, 1_048_576) !== before) fail("setup_file_conflict");
+    const { mode } = lstatSync(target);
+    temporary = join(dirname(target), `.commish-setup-${basename(target)}.${randomUUID()}.tmp`);
+    fd = openSync(
+      temporary,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o600,
+    );
+    writeFileSync(fd, body, "utf8");
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    chmodSync(temporary, mode & 0o777);
+    if (readFile(target, false, 1_048_576) !== before) fail("setup_file_conflict");
+    renameSync(temporary, target);
+    temporary = undefined;
+    return { path: local, written: true };
+  } catch (error) {
+    sanitized(error);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    if (temporary) {
+      try {
+        unlinkSync(temporary);
+      } catch {}
+    }
+  }
+}
+export function removeSetupFile(root, filename) {
+  try {
+    const { target } = targetPath(root, filename, false);
+    if (!lstatSync(target).isFile()) fail("unsafe_file_path");
+    unlinkSync(target);
+  } catch (error) {
+    if (error?.code !== "ENOENT") sanitized(error);
   }
 }
