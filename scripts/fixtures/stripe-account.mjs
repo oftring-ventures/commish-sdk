@@ -39,11 +39,12 @@ export function stripeAccount() {
     if (!map.has(key)) throw missing(what);
     return map.get(key);
   };
-  const page = (items, { limit = 10 } = {}) => ({
-    object: "list",
-    data: items.slice(0, limit),
-    has_more: items.length > limit,
-  });
+  const page = (items, { limit = 10, starting_after } = {}) => {
+    const rest = starting_after
+      ? items.slice(1 + items.findIndex((item) => item.id === starting_after))
+      : items;
+    return { object: "list", data: rest.slice(0, limit), has_more: rest.length > limit };
+  };
   const newest = (map) => [...map.values()].reverse();
 
   function addCustomer({ email = null, card, ...more } = {}) {

@@ -62,6 +62,20 @@ function part<K extends keyof StripeReader>(stripe: StripeReader, name: K) {
   return found as NonNullable<StripeReader[K]>;
 }
 
+/** Every item of a list in Stripe, or an error when there are too many to read. */
+export async function* allOf(what: string, list: (page: never) => Listed): AsyncGenerator<Fields> {
+  let after: string | null = null;
+  for (let pages = 0; pages < 50; pages += 1) {
+    const page = { limit: 100, ...(after ? { starting_after: after } : {}) };
+    const { data, has_more } = await list(page as never);
+    yield* data.map(fields);
+    if (!has_more) return;
+    after = idOf(data.at(-1));
+    if (!after) throw new ReferralsError("invalid_response");
+  }
+  throw new ReferralsError(`too_many_${what}`);
+}
+
 /** Someone may share an address with a few customers, and nobody with more than this. */
 const mostCustomers = 20;
 /** Every customer in Stripe who could be this person: one by ID, or all with their address. */
@@ -104,8 +118,14 @@ const goesOn = (item: unknown) => {
   );
 };
 export async function subscriptionsOf(customer: string, stripe: StripeReader): Promise<Fields[]> {
-  const { data } = await part(stripe, "subscriptions").list({ customer, limit: 100 } as never);
-  return data.filter(goesOn).map(fields);
+  const subscriptions = part(stripe, "subscriptions");
+  const found: Fields[] = [];
+  // One that goes on can stand behind any number that end.
+  for await (const item of allOf("subscriptions", (page) =>
+    subscriptions.list({ customer, ...(page as Fields) } as never),
+  ))
+    if (goesOn(item)) found.push(item);
+  return found;
 }
 
 /**

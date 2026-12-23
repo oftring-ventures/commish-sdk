@@ -118,6 +118,17 @@ test("a customer is one person in Stripe or nobody, never a guess", async (t) =>
       null,
     ],
     [
+      "two customers with one, which is behind a hundred others that end",
+      (a) => {
+        a.subscribe(a.addCustomer({ email, card: "card_x" }));
+        const second = a.addCustomer({ email, card: "card_x" });
+        a.subscribe(second);
+        for (let i = 0; i < 100; i += 1) a.subscribe(second, { cancel_at_period_end: true });
+        return {};
+      },
+      null,
+    ],
+    [
       "too many customers to tell",
       (a) => {
         for (let i = 0; i < 21; i += 1) a.addCustomer({ email, card: "card_x" });
