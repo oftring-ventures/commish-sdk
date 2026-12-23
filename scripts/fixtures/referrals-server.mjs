@@ -18,6 +18,22 @@ const reasons = [
   "stripe_not_forwarding",
   "edit_needed",
 ];
+// A detail that isn't one of these is left out of the answer, without a word.
+const filePath =
+  /^(?![/~])(?:[\p{L}\p{N}._@()[\]+$-]+\/)*(?:[\p{L}\p{N}._@()[\]+$-]+\.(?:[cm]?[jt]sx?|css)|\.env(?:\.[a-z]+)*)$/u;
+const details = {
+  app_not_running:
+    /^(?:npm|pnpm|yarn|bun)(?: run)? (?:dev|develop|start|serve)(?:[:_-](?:web|app|site|next|local|turbo|server|client|frontend))?$/,
+  stripe_not_forwarding:
+    /^(?:localhost|127\.0\.0\.1|(?:[a-z0-9-]{1,63}\.){1,4}localhost)(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._-]+)*\/?$/,
+  stripe_cli_missing: null,
+  not_connected: filePath,
+  edit_needed: filePath,
+};
+function kept({ detail, ...step }) {
+  const allowed = step.reason ? details[step.reason] : filePath;
+  return detail !== undefined && allowed?.test(detail) ? { ...step, detail } : step;
+}
 const invalid = () => Object.assign(new Error("invalid"), { status: 400, code: "invalid_request" });
 const refuse = (status, code) => Object.assign(new Error(code), { status, code });
 
@@ -33,6 +49,7 @@ export async function startReferralsServer({
     requests: [],
     setups: new Map(),
     keys: new Set(keys),
+    code: null,
     customers: new Map(),
     friends: new Map(),
     refunds: new Set(),
@@ -198,11 +215,11 @@ export async function startReferralsServer({
     throw refuse(404, "not_found");
   }
   function progress(body) {
-    const steps = body?.steps;
+    const sent = body?.steps;
     if (
       !only(body, ["steps", "appUrl", "code"]) ||
-      !only(steps, stepNames) ||
-      !stepNames.every((name) => steps[name]) ||
+      !only(sent, stepNames) ||
+      !stepNames.every((name) => sent[name]) ||
       !(body.code === null || typeof body.code === "string") ||
       !(
         body.appUrl === null ||
@@ -212,7 +229,7 @@ export async function startReferralsServer({
       )
     )
       throw invalid();
-    for (const step of Object.values(steps))
+    for (const step of Object.values(sent))
       if (
         !only(step, ["status", "detail", "reason"]) ||
         !["waiting", "working", "done", "blocked"].includes(step.status) ||
@@ -225,17 +242,24 @@ export async function startReferralsServer({
     const customer = [...state.customers.values()].find((item) => item.code === body.code);
     if (body.code !== null && !customer) throw refuse(422, "invalid_request");
     state.progress.push(body);
-    const friend = body.code ? newest(body.code) : undefined;
+    state.code = body.code ?? state.code;
+    const { code } = state;
+    const steps = Object.fromEntries(
+      Object.entries(body.steps).map(([name, step]) => [name, kept(step)]),
+    );
+    const friend = code ? newest(code) : undefined;
     return {
       projectName: "Fixture",
       reward: state.reward,
       appUrl: body.appUrl,
-      code: body.code,
-      customerName: customer?.name ?? null,
+      code,
+      customerName: [...state.customers.values()].find((item) => item.code === code)?.name ?? null,
       terminal: "running",
       steps: {
         ...steps,
-        payments: state.checks ? { ...steps.payments, status: "done" } : steps.payments,
+        payments: state.checks
+          ? { ...steps.payments, status: "done", reason: undefined }
+          : steps.payments,
       },
       referral: {
         opened: state.opens > 0,

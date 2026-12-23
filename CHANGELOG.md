@@ -12,6 +12,10 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   `commissions.totals`, `balance.get`, `payouts.list`, `deposits.list` and
   `statement.list`. Request it with `--workspace-scope`; `--automation` can hold
   it for up to 30 days.
+- `commish add referrals` adds a referral widget to a Next.js App Router project
+  (15.1 or later), in Test: files you own, and one line where your app signs people
+  up, starts a Checkout and hears from Stripe. `--plan` shows every change first.
+- `@commish/sdk/referrals`, the server helpers those files call.
 
 ### Security
 

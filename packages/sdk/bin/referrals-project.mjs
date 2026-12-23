@@ -393,7 +393,6 @@ export function readProject(root, { name } = {}) {
     appName: nameOf(name, layout.program, manifest),
     colours: css ? "numbers" : "values",
     stripe: Boolean(dependencies.stripe),
-    startCommand: manager === "npm" ? "npm run dev" : `${manager} dev`,
   };
   checkIgnored(root);
   return project;

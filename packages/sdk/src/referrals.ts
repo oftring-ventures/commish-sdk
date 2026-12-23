@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 /** What a friend and the customer who shared each get. Both share one kind. */
 export type ReferralReward = {
@@ -194,6 +194,18 @@ export class Referrals {
   /** Null without a usable key: the app runs as if referrals weren't there. */
   get mode(): "test" | "live" | null {
     return (keyPattern.exec(this.key)?.[1] as "test" | "live" | undefined) ?? null;
+  }
+
+  /**
+   * A mark of this project, in Test only. With it “commish add referrals” tells your app
+   * from another one on the same computer. Nobody can work out the key from it.
+   */
+  get project(): string | null {
+    if (this.mode !== "test") return null;
+    return createHash("sha256")
+      .update(this.key ?? "")
+      .digest("hex")
+      .slice(0, 12);
   }
 
   reward(): Promise<{ mode: "test" | "live"; reward: ReferralReward | null }> {

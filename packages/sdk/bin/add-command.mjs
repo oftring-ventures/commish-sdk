@@ -5,7 +5,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import manifest from "../package.json" with { type: "json" };
 import { argumentsFor, CliError, errorReceipt, fail, requestJson } from "./cli-http.mjs";
+import { localOrigin } from "./referrals-checks.mjs";
 import { changedLines } from "./referrals-edits.mjs";
+import { followReferral } from "./referrals-follow.mjs";
 import { change, item, lookFor, mark, wrap } from "./referrals-look.mjs";
 import { foundIn, planReferrals, readProject } from "./referrals-project.mjs";
 import {
@@ -30,13 +32,16 @@ export const addHelp = () => ({
     "--plan",
     "--name <your app’s name>",
     "--no-open",
+    "--app-url <http://localhost:…>",
+    "--wait <seconds>",
     "--package <path to a .tgz of @commish/sdk>",
     "--api-url <url>",
+    "--stripe-url <http://localhost:…, for tests>",
     "--json",
     "--non-interactive",
   ],
   interpretation:
-    "Nothing in your code changes before a person approves in the browser. Rerun the same command to go on where it stopped. With --json, progress goes to stderr as JSON lines and one receipt goes to stdout. The key stays in .env.local and .commish/, and is never printed.",
+    "Nothing in your code changes before a person approves in the browser. Then it stays until the first reward is earned, for up to an hour or --wait, counted from the start: it checks each of the five things, says how to fix what is missing, and skips the waiting in Test. To see whether Stripe’s events arrive it has Stripe’s own command-line tool create up to three test customers. The free month is ended with your project’s own Stripe test key, from this computer. Rerun the same command to go on where it stopped. With --json, progress goes to stderr as JSON lines and one receipt goes to stdout. The key stays in .env.local and .commish/, and is never printed.",
   progressEvents: [
     "plan",
     "authorization_required",
@@ -45,8 +50,26 @@ export const addHelp = () => ({
     "change",
     "step_added",
     "edit_needed",
+    "checking",
+    "step",
+    "test_events_sent",
+    "ready",
+    "link_opened",
+    "friend_joined",
+    "trial_ended",
+    "trial_not_ended",
+    "trial_not_found",
+    "payment_not_counted",
+    "friend_paid",
+    "refund_days_skipped",
+    "no_reward",
   ],
-  exitCodes: { 0: "plan_or_added", 1: "error", 2: "resumable_action_needed", 130: "interrupted" },
+  exitCodes: {
+    0: "plan_or_reward_earned",
+    1: "error",
+    2: "resumable_action_needed",
+    130: "interrupted",
+  },
 });
 
 const guidance = {
@@ -79,10 +102,16 @@ const guidance = {
     `${file.replace(/^y/, "Y")} sets another ${name}, and your app would use that one. Take it out there, then run this again.`,
   env_value_conflict: ({ name, file }) =>
     `${file} already has another ${name}. Remove that line, then run this again.`,
+  invalid_api_key:
+    "Commish no longer knows this project’s key. Remove COMMISH_REFERRALS_KEY from .env.local, then run this again.",
+  invalid_app_url: "--app-url needs an address on this computer, such as http://localhost:3000.",
   invalid_name: "A name needs 1 to 60 characters.",
   invalid_package: "--package needs the path of a .tgz file.",
   setup_conflict:
     "This project was connected under another name. Run this again with --name and that name.",
+  approval_pending:
+    "Nobody has approved this in the browser yet. Run this again to go on with the same link.",
+  invalid_response: "Commish answered with something this command can’t use. Run this again.",
   setup_denied: "The request was refused in the browser. Run this again to start over.",
   setup_expired: "The link wasn’t used within an hour. Run this again for a new one.",
   install_failed: ({ run }) =>
@@ -102,7 +131,12 @@ const guide = (code, detail) => {
   const text = guidance[code];
   return typeof text === "function" ? text(detail) : text;
 };
-const resumable = new Set(["setup_expired", "service_unavailable", "rate_limited"]);
+const resumable = new Set([
+  "approval_pending",
+  "setup_expired",
+  "service_unavailable",
+  "rate_limited",
+]);
 
 /** A server's words end up on a terminal, so nothing in them may steer it. */
 function plain(value) {
@@ -148,7 +182,8 @@ const temporary = (error) =>
   (error.message === "service_unavailable" || error.detail.retryable === true);
 
 /** Asks for this project once, however often it is run, and waits for the answer. */
-async function connect(root, { server, projectName, open, notify, signal, sleep, fetcher }) {
+async function connect(root, options) {
+  const { server, projectName, until, open, notify, signal, sleep, fetcher } = options;
   const saved = savedKey(root);
   checkValues(root, server, defaultServer);
   let state = readState(root);
@@ -187,7 +222,7 @@ async function connect(root, { server, projectName, open, notify, signal, sleep,
     const done = open(approvalUrl);
     try {
       const pause = (ms) =>
-        sleep(Math.max(0, Math.min(ms, Date.parse(setup.expiresAt) - Date.now())));
+        sleep(Math.max(0, Math.min(ms, Math.min(until, Date.parse(setup.expiresAt)) - Date.now())));
       while (setup.status === "pending") {
         await pause(2000);
         if (Date.now() >= Date.parse(setup.expiresAt)) fail("setup_expired");
@@ -197,6 +232,7 @@ async function connect(root, { server, projectName, open, notify, signal, sleep,
           if (!temporary(error)) throw error;
           await pause((error.detail.retryAfter ?? 5) * 1000);
         }
+        if (setup.status === "pending" && Date.now() >= until) fail("approval_pending");
       }
     } finally {
       done();
@@ -272,6 +308,7 @@ const publicStep = ({ id, title, file, missing }) => ({
 });
 export async function addReferrals(root, options, tools) {
   const { notify } = tools;
+  const until = Date.now() + options.waitSeconds * 1000;
   const project = readProject(root, { name: options.name });
   const plan = planReferrals(project);
   const steps = plan.steps.map(publicStep);
@@ -291,7 +328,12 @@ export async function addReferrals(root, options, tools) {
         .map(({ path, lines }) => ({ path, lines })),
       edits: plan.steps.flatMap((step) => step.edits),
     };
-  const { state } = await connect(root, { ...options, ...tools, projectName: plan.appName });
+  const { state, client } = await connect(root, {
+    ...options,
+    ...tools,
+    until,
+    projectName: plan.appName,
+  });
   saveKey(root, state, defaultServer);
   notify({ status: "step_added", ...steps[0] });
   await install(root, project.manager, options, tools);
@@ -302,16 +344,34 @@ export async function addReferrals(root, options, tools) {
   for (const step of added.steps.slice(1))
     if (!step.missing.length) notify({ status: "step_added", ...publicStep(step) });
   for (const todo of missing) notify({ status: "edit_needed", ...todo });
+  const { outcome, ...followed } = await followReferral(root, {
+    ...options,
+    ...tools,
+    until,
+    client,
+  });
   return {
     version: 1,
-    status: missing.length ? "edit_needed" : "added",
+    status: outcome,
     mode: "test",
     projectName: state.projectName,
-    steps: added.steps.map(publicStep),
-    startCommand: project.startCommand,
+    ...followed,
   };
 }
 
+const stepTitles = {
+  keys: "Test keys",
+  widget: "The widget",
+  links: "Customer links",
+  signups: "Sign-ups",
+  payments: "Payments",
+};
+const freeMonths = (n) => (n === 1 ? "free month" : `${n} free months`);
+function gained({ kind, customerAmount: amount, unitName } = {}) {
+  if (kind === "months") return amount === 1 ? "a month" : `${amount} months`;
+  if (kind === "dollars") return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
+  return `${amount} ${unitName}`;
+}
 /** The same events, for a person. */
 function terminalText(look, { interactive }) {
   const order = ["keys", "widget", "links", "signups", "payments"];
@@ -344,6 +404,61 @@ function terminalText(look, { interactive }) {
       "",
     ],
     step_added: ({ step, title, file }) => item(look, order.indexOf(step), "+", title, file),
+    checking: () => ["", "Each one is checked off when it works."],
+    step: ({ step, state, detail, tip, run, snippet, byHand }) => {
+      const title = stepTitles[step];
+      if (state === "done") return item(look, order.indexOf(step), "✓", title, detail);
+      // A change to make by hand was said in full right after the files were added.
+      if (state !== "blocked" || byHand) return [];
+      return [
+        "",
+        ...item(look, order.indexOf(step), "!", title),
+        ...wrap(tip, look, "    "),
+        ...[run, snippet].filter(Boolean).map((line) => `      ${look.bold(line)}`),
+        "",
+      ];
+    },
+    test_events_sent: () => [
+      "  Asking Stripe for a test event. This creates test customers in Stripe.",
+    ],
+    ready: ({ link, customerName }) => [
+      "",
+      `Everything works. Now be the first friend: open ${customerName}’s link in your own app,`,
+      "and sign up with a new account.",
+      `  ${look.bold(link)}`,
+      "",
+    ],
+    link_opened: ({ customerName }) => [`  ✓ You opened ${customerName}’s link`],
+    friend_joined: ({ subscribed }) =>
+      subscribed
+        ? ["  ✓ You signed up, and subscribed"]
+        : [
+            "  ✓ You signed up",
+            "",
+            "Next, start a subscription in your app, with Stripe’s test card:",
+            `  ${look.bold("4242 4242 4242 4242")}, any later date and any three digits`,
+            "",
+          ],
+    trial_ended: ({ months }) => [
+      `  Skipping your ${freeMonths(months)}, because this is Test: ended the trial in Stripe`,
+    ],
+    trial_not_ended: ({ guidance: text }) => [
+      "",
+      ...wrap(`${text} End the trial in Stripe’s dashboard to go on.`, look),
+    ],
+    trial_not_found: ({ guidance: text }) => ["", ...wrap(text, look), ""],
+    payment_not_counted: ({ guidance: text }) => ["", ...wrap(text, look), ""],
+    friend_paid: () => ["  ✓ You paid"],
+    refund_days_skipped: ({ days }) => [
+      `  Skipping the ${days} days for refunds, because this is Test`,
+    ],
+    no_reward: ({ reason }) => [
+      "",
+      ...wrap(
+        `${reason === "refunded" ? "That payment was refunded" : "That payment can’t earn a reward"}, so there’s none this time. Sign up with another new account to try again.`,
+        look,
+      ),
+    ],
     edit_needed: ({ step, instruction, snippet }) => [
       "",
       ...item(look, order.indexOf(step), "!", "One change is yours to make"),
@@ -386,15 +501,19 @@ function resultText(result, look) {
       "Nothing has changed. Run it again without --plan to go ahead.",
     ];
   if (result.status === "error") return ["", ...wrap(result.guidance ?? result.code, look)];
-  if (result.status === "edit_needed")
-    return ["", ...wrap("Make that change, then run this again. Everything else is in.", look)];
-  return ["", `Referrals are in ${result.projectName}. Start it with ${result.startCommand}.`];
+  if (result.status === "earned")
+    return [
+      `  ✓ ${result.customerName} earned ${gained(result.reward)}`,
+      "",
+      `Referrals work in ${result.projectName}, from the link to the reward.`,
+    ];
+  return ["", "Stopped waiting. Run this again to go on where it stopped."];
 }
 
 function optionsFrom(args) {
   const { values, positionals } = argumentsFor(
     args,
-    ["name", "api-url", "package"],
+    ["name", "api-url", "app-url", "stripe-url", "wait", "package"],
     ["help", "json", "plan", "no-open", "non-interactive"],
   );
   if (values.help) return { help: true };
@@ -407,7 +526,15 @@ function optionsFrom(args) {
   } catch {
     fail("invalid_api_url");
   }
+  const [appUrl, stripeUrl] = [values["app-url"], values["stripe-url"]].map((value) =>
+    value === undefined ? undefined : (localOrigin(value) ?? fail("invalid_app_url")),
+  );
+  const wait = values.wait ?? "3600";
+  if (!/^\d{1,5}$/.test(wait)) fail("invalid_arguments");
   return {
+    appUrl,
+    stripeUrl,
+    waitSeconds: Number(wait),
     name: values.name,
     plan: values.plan === true,
     noOpen: values["no-open"] === true,
@@ -431,6 +558,7 @@ export async function runAddCommand(
     openBrowser = openSetupBrowser,
     fetcher,
     launch,
+    tools,
   } = {},
 ) {
   const controller = new AbortController();
@@ -452,10 +580,12 @@ export async function runAddCommand(
     const interactive =
       !json && !options.noOpen && !options.nonInteractive && look.terminal && stdin.isTTY === true;
     const text = terminalText(look, { interactive });
+    let spaced = false;
     const result = await addReferrals(root, options, {
       signal,
       fetcher,
       launch,
+      tools,
       sleep: (ms) =>
         delay(ms, undefined, { signal }).catch(() => {
           fail("interrupted");
@@ -463,7 +593,11 @@ export async function runAddCommand(
       notify: ({ edit, ...event }) => {
         if (json) return diagnostic(JSON.stringify(event));
         const lines = text({ ...event, edit });
-        if (lines.length) out(lines.join("\n"));
+        // Parts that ask for room around them share one empty line.
+        if (spaced && lines[0] === "") lines.shift();
+        if (!lines.length) return;
+        spaced = lines.at(-1) === "";
+        out(lines.join("\n"));
       },
       // Enter opens the page. The terminal keeps waiting either way.
       open: (url) => {
@@ -477,7 +611,7 @@ export async function runAddCommand(
       },
     });
     finish(result);
-    return result.status === "edit_needed" ? 2 : 0;
+    return result.status === "waiting" ? 2 : 0;
   } catch (error) {
     const receipt = errorReceipt(signal.aborted ? new CliError("interrupted") : error);
     finish({ ...receipt, guidance: guide(receipt.code, receipt) });
