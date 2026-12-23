@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { CliError } from "./cli-http.mjs";
-import { everyValue, parseEnvironment } from "./referrals-project.mjs";
+import { environmentFiles, everyValue, parseEnvironment } from "./referrals-project.mjs";
 import {
   readSetupFile,
   removeSetupFile,
@@ -37,6 +37,29 @@ export function savedKey(root) {
   if (!value) return null;
   if (!testKey.test(value)) stop("invalid_saved_key");
   return value;
+}
+
+/**
+ * Stops when the app would read another key or address than the ones saved here. Next.js
+ * takes what your shell has first, then .env.development.local, and only then .env.local.
+ */
+export function checkValues(root, server, defaultServer) {
+  const [first, ...others] = environmentFiles;
+  const inFiles = (name, files) => everyValue(root, files).find((item) => item.name === name);
+  const winner = (name) =>
+    process.env[name] === undefined
+      ? inFiles(name, [first])
+      : { value: process.env[name], file: "your shell" };
+  const address = `${server}/api/v1`;
+  const isAddress = ({ value }) => value.replace(/\/$/, "") === address;
+  const key = winner(keyName);
+  if (key && key.value !== inFiles(keyName, [envFile])?.value)
+    stop("env_value_shadowed", { name: keyName, file: key.file });
+  const url = winner(urlName);
+  if (url && !isAddress(url)) stop("env_value_shadowed", { name: urlName, file: url.file });
+  // Another server than Commish's own is written to .env.local, which overrules the rest.
+  const rest = server === defaultServer && !url ? inFiles(urlName, others) : null;
+  if (rest && !isAddress(rest)) stop("env_value_conflict", { name: urlName, file: rest.file });
 }
 
 /** This project's key and name, from an earlier run. The key is made once. */

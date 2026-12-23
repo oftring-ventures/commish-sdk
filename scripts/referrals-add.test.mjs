@@ -277,6 +277,59 @@ test("keys that are already there are respected", async (t) => {
   assert.match(empty.app.read(".env.local"), /^COMMISH_REFERRALS_KEY=cm_test_rk_.*\nB=\$1\n/);
 });
 
+test("a value the app would read instead stops before anyone is asked", async (t) => {
+  const server = await serve(t);
+  const run = async (files, target = server) => {
+    const { code, receipt } = await add(referralsApp(t, { files }), target, ["--json"]);
+    return [code, receipt.code, receipt.file, receipt.name];
+  };
+  const [mine, other] = ["m", "o"].map((letter) => `cm_test_rk_${letter.repeat(43)}`);
+  const [name, address] = ["COMMISH_REFERRALS_KEY", "COMMISH_API_URL"];
+  const first = ".env.development.local";
+  const shadowed = [1, "env_value_shadowed", first];
+  assert.deepEqual(await run({ [first]: `${name}=${other}\n` }), [...shadowed, name]);
+  assert.deepEqual(
+    await run({ [first]: `${name}=${other}\n`, ".env.local": `${name}=${mine}\n` }),
+    [...shadowed, name],
+  );
+  const elsewhere = `${address}=https://example.com/api/v1\n`;
+  assert.deepEqual(await run({ [first]: elsewhere }), [...shadowed, address]);
+
+  // Without --api-url nothing is written for the address, so any other one would win.
+  const conflict = [1, "env_value_conflict"];
+  for (const file of [".env.local", ".env.development", ".env"])
+    assert.deepEqual(await run({ [file]: elsewhere }, null), [...conflict, file, address]);
+  for (const [variable, value] of [
+    [name, other],
+    [address, "https://example.com/api/v1"],
+  ]) {
+    process.env[variable] = value;
+    try {
+      assert.deepEqual(await run({}), [1, "env_value_shadowed", "your shell", variable]);
+    } finally {
+      delete process.env[variable];
+    }
+  }
+  assert.equal(server.state.setups.size, 0);
+
+  // The same value twice is fine, and so is an address that .env.local overrules.
+  const same = { [first]: `${name}=${mine}\n`, ".env.local": `${name}=${mine}\n` };
+  assert.equal((await run({ ...same, ".env": elsewhere }))[0], 0);
+});
+
+test("a package that was named is installed, also over one that is there", async (t) => {
+  const app = referralsApp(t, { files: { "own.tgz": "" } });
+  const server = await serve(t);
+  const { launch, runs } = fakeInstaller(app);
+  assert.equal((await add(app, server, [], { launch })).code, 0);
+  const named = ["--package", join(app.root, "own.tgz")];
+  assert.equal((await add(app, server, named, { launch })).code, 0);
+  assert.deepEqual(
+    runs.map((run) => run.at(-1)),
+    [runs[0].at(-1), named[1]],
+  );
+});
+
 test("links and readable state are refused", async (t) => {
   const server = await serve(t);
   const linked = referralsApp(t);

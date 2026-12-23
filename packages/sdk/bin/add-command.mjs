@@ -8,7 +8,14 @@ import { argumentsFor, CliError, errorReceipt, fail, requestJson } from "./cli-h
 import { changedLines } from "./referrals-edits.mjs";
 import { change, item, lookFor, mark, wrap } from "./referrals-look.mjs";
 import { foundIn, planReferrals, readProject } from "./referrals-project.mjs";
-import { clearState, readState, savedKey, saveKey, startState } from "./referrals-state.mjs";
+import {
+  checkValues,
+  clearState,
+  readState,
+  savedKey,
+  saveKey,
+  startState,
+} from "./referrals-state.mjs";
 import { openSetupBrowser } from "./setup-authorization.mjs";
 import { readSetupFile, replaceSetupFile, writeSetupFile } from "./setup-files.mjs";
 import { setupAppOrigin } from "./setup-progress.mjs";
@@ -68,6 +75,8 @@ const guidance = {
     `COMMISH_REFERRALS_KEY in ${file} is a Live key. This command only works in Test, so it changed nothing.`,
   invalid_saved_key:
     "COMMISH_REFERRALS_KEY in .env.local isn’t a Test key from this command. Remove that line, then run this again.",
+  env_value_shadowed: ({ name, file }) =>
+    `${file.replace(/^y/, "Y")} sets another ${name}, and your app would use that one. Take it out there, then run this again.`,
   env_value_conflict: ({ name, file }) =>
     `${file} already has another ${name}. Remove that line, then run this again.`,
   invalid_name: "A name needs 1 to 60 characters.",
@@ -141,6 +150,7 @@ const temporary = (error) =>
 /** Asks for this project once, however often it is run, and waits for the answer. */
 async function connect(root, { server, projectName, open, notify, signal, sleep, fetcher }) {
   const saved = savedKey(root);
+  checkValues(root, server, defaultServer);
   let state = readState(root);
   // Another server, or a key put in place by hand, starts from what is there now.
   if (state && (state.server !== server || (saved && saved !== state.key))) {
@@ -217,8 +227,9 @@ const adders = {
   yarn: ["add", "--exact"],
   bun: ["add", "--exact"],
 };
-async function install(root, manager, spec, { notify, signal, launch = spawn }) {
-  if (hasSdk(root)) return;
+async function install(root, manager, { spec, named }, { notify, signal, launch = spawn }) {
+  // One that was named can hold something else than the one that is there.
+  if (hasSdk(root) && !named) return;
   const here = manager === "pnpm" && existsSync(join(root, "pnpm-workspace.yaml"));
   const args = [...adders[manager], ...(here ? ["--workspace-root"] : []), spec];
   const run = [manager, ...args].join(" ");
@@ -283,7 +294,7 @@ export async function addReferrals(root, options, tools) {
   const { state } = await connect(root, { ...options, ...tools, projectName: plan.appName });
   saveKey(root, state, defaultServer);
   notify({ status: "step_added", ...steps[0] });
-  await install(root, project.manager, options.spec, tools);
+  await install(root, project.manager, options, tools);
   const added = write(root, options.name, notify);
   const missing = added.steps.flatMap((step) =>
     step.missing.map((todo) => ({ step: step.id, ...todo })),
@@ -403,6 +414,7 @@ function optionsFrom(args) {
     nonInteractive: values["non-interactive"] === true,
     server,
     spec: spec ?? `@commish/sdk@${manifest.version}`,
+    named: spec !== null,
   };
 }
 
