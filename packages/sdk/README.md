@@ -695,6 +695,8 @@ What this writes to your Stripe account:
   does a trial before the first payment. If every invoice they paid is newer than their
   friend's payment, it waits until the first is 30 days old, except in Test. Of several
   subscriptions, the oldest paid one decides, and what is billed by use isn't counted.
+  One that bills a part monthly and another part yearly has no single price for a month,
+  so the reward waits, and your log says so.
 - A reward in dollars waits for a subscription in US dollars that goes on, unless the
   customer paid you in dollars before. Months and dollars also wait while the customer
   can't be found in Stripe. Other rewards wait for nothing. Your app tries again at least
@@ -736,6 +738,7 @@ and Stripe's own log of requests names it.
 | Payment Methods | Read | Seeing their saved cards |
 | Prices | Read | Seeing how long what they paid for lasts |
 | Disputes | Read | Seeing how a dispute about a payment ended |
+| Credit Notes | Read | Seeing how much of a payment went back in another way than to the card |
 | Payment Intents, Charges | Read | Seeing which card paid, and whether it was refunded |
 | Subscriptions | Write, in Test only | Letting the command end the free month early |
 

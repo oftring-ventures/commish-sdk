@@ -61,12 +61,27 @@ function fixedItems(subscription: Fields) {
   );
   return { months, onlyFixed: months.size === all.length };
 }
+/** Every line of an invoice or of an estimate. Stripe shows the first few with it. */
+async function linesOf(bill: Fields, stripe: StripeReader): Promise<Fields[]> {
+  const shown = fields(bill.lines);
+  if (!shown.has_more && Array.isArray(shown.data)) return shown.data.map(fields);
+  const { listLineItems } = stripe.invoices;
+  if (!listLineItems) throw new ReferralsError("stripe_client_required");
+  const id = idOf(bill) ?? "";
+  const lines: Fields[] = [];
+  for await (const line of allOf("lines", (page) => listLineItems.call(stripe.invoices, id, page)))
+    lines.push(line);
+  return lines;
+}
 /**
  * What a month will cost from now on, from Stripe's own estimate of the regular bill, so
  * with tax and lasting discounts. What is billed by use isn't in it.
  */
 async function costToday(subscription: Fields, stripe: StripeReader): Promise<Cost> {
   const { months, onlyFixed } = fixedItems(subscription);
+  // The estimate only holds what is billed next, so never a monthly and a yearly part.
+  const [every] = months.values();
+  if (!every || [...months.values()].some((count) => count !== every)) throw priceUnknown();
   if (!stripe.invoices.createPreview) throw new ReferralsError("stripe_client_required");
   const bill = fields(
     await stripe.invoices.createPreview({
@@ -76,19 +91,14 @@ async function costToday(subscription: Fields, stripe: StripeReader): Promise<Co
     } as never),
   );
   const { currency } = bill;
-  const [every] = months.values();
-  if (every && onlyFixed && [...months.values()].every((count) => count === every))
-    return { cost: Number(bill.total) / every, currency };
-  const lines = fields(bill.lines);
-  if (lines.has_more || !Array.isArray(lines.data)) throw priceUnknown();
+  if (onlyFixed) return { cost: Number(bill.total) / every, currency };
   let cost = 0;
   const counted = new Set<string>();
-  for (const line of lines.data.map(fields)) {
+  for (const line of await linesOf(bill, stripe)) {
     const id = regularItem(line);
-    const count = id && months.get(id);
-    if (!count) continue;
+    if (!id || !months.has(id)) continue;
     counted.add(id);
-    cost += lineTotal(line) / count;
+    cost += lineTotal(line) / every;
   }
   if (counted.size !== months.size) throw priceUnknown();
   return { cost, currency };
@@ -107,18 +117,8 @@ async function learn(ids: string[], prices: Prices, stripe: StripeReader): Promi
 }
 /** What the regular lines of an invoice come to for a month, by the prices they had then. */
 async function costOn(invoice: Fields, prices: Prices, stripe: StripeReader): Promise<number> {
-  const { listLineItems } = stripe.invoices;
-  const shown = fields(invoice.lines);
-  const lines: Fields[] = [];
-  if (!shown.has_more && Array.isArray(shown.data)) lines.push(...shown.data.map(fields));
-  else {
-    if (!listLineItems) throw new ReferralsError("stripe_client_required");
-    const id = idOf(invoice) ?? "";
-    const all = allOf("lines", (page) => listLineItems.call(stripe.invoices, id, page));
-    for await (const line of all) lines.push(line);
-  }
   // An item can have another price by now, so the line says which one was paid.
-  const regular = lines
+  const regular = (await linesOf(invoice, stripe))
     .filter(regularItem)
     .map((line) => ({ line, price: fields(fields(line.pricing).price_details).price }));
   await learn(
@@ -133,6 +133,25 @@ async function costOn(invoice: Fields, prices: Prices, stripe: StripeReader): Pr
     if (count) cost += lineTotal(line) / count;
   }
   return cost;
+}
+/** What the credit notes of a paid invoice gave back in another way than to the card. */
+async function otherwiseBack(invoice: Fields, stripe: StripeReader): Promise<number> {
+  const notes = part(stripe, "creditNotes");
+  const of = { invoice: idOf(invoice), expand: ["data.customer_balance_transaction"] };
+  let back = 0;
+  try {
+    for await (const note of allOf("credit_notes", (page) =>
+      notes.list({ ...of, ...(page as Fields) } as never),
+    )) {
+      if (note.status !== "issued") continue;
+      const credit = Number(fields(note.customer_balance_transaction).amount ?? 0);
+      back += Math.abs(credit) + Number(note.out_of_band_amount ?? 0);
+    }
+  } catch (error) {
+    if (fields(error).type !== "StripePermissionError") throw error;
+    throw new ReferralsError("stripe_permission_missing: Credit Notes");
+  }
+  return back;
 }
 /**
  * What a month cost on a paid invoice, or null when it says nothing about that: a change in
@@ -152,9 +171,11 @@ async function costPaid(
   // A part that went back, to the card or as credit, wasn't paid either. Nor was a part
   // that was taken off before they paid.
   const refunds = charges.reduce((sum, charge) => sum + Number(charge.amount_refunded ?? 0), 0);
-  const back =
-    Math.max(refunds, Number(invoice.post_payment_credit_notes_amount ?? 0)) +
-    Number(invoice.pre_payment_credit_notes_amount ?? 0);
+  const noted = Number(invoice.post_payment_credit_notes_amount ?? 0);
+  // A note can be about money that went back to the card, so with both the notes say more.
+  const later =
+    refunds && noted ? refunds + (await otherwiseBack(invoice, stripe)) : refunds + noted;
+  const back = later + Number(invoice.pre_payment_credit_notes_amount ?? 0);
   return back < total ? cost * (1 - back / total) : null;
 }
 /**
@@ -171,12 +192,16 @@ async function leastPaid(
   const { list } = stripe.invoices;
   if (!list) throw new ReferralsError("stripe_client_required");
   const of = { subscription: idOf(subscription), status: "paid" };
-  const invoices = allOf("invoices", (page) =>
+  const invoices: Fields[] = [];
+  for await (const invoice of allOf("invoices", (page) =>
     list.call(stripe.invoices, { ...of, ...(page as Fields) } as never),
-  );
+  ))
+    invoices.push(invoice);
+  // Stripe sorts them by when they were made, and an old one can be paid late.
+  invoices.sort((a, b) => paidAt(b) - paidAt(a));
   let least: Cost | null = null;
   let first = Number.POSITIVE_INFINITY;
-  for await (const invoice of invoices) {
+  for (const invoice of invoices) {
     const cost = await costPaid(invoice, prices, stripe);
     if (cost === null) continue;
     if (!least || cost < least.cost) least = { cost, currency: invoice.currency };

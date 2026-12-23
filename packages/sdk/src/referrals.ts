@@ -527,7 +527,7 @@ export class Referrals {
       const unpriced = error instanceof ReferralsError && error.code === "price_unknown";
       this.report(
         unpriced
-          ? "A reward in months is waiting, because that subscription has no fixed price to take a month of"
+          ? "A reward in months is waiting, because that subscription has no single fixed price to take a month of"
           : "A reward wasn’t given. It’s tried again later",
         error,
         giftId,

@@ -14,18 +14,24 @@ test("a month is worth what a month of their subscription costs, tax included", 
       ["weekly", 1, "gbp", (a) => ({ items: [a.item(700, "week")] }), 3042],
       ["a base and seats", 1, "usd", (a) => ({ items: [a.item(1900), a.item(800)] }), 2700],
       [
-        "monthly and yearly together",
-        1,
-        "usd",
-        (a) => ({ items: [a.item(1000), a.item(12_000, "year")], taxed: 10, off: 10 }),
-        1980,
-      ],
-      [
         "a fixed price and use on top",
         1,
         "usd",
         (a) => ({ items: [a.item(1900), a.item(5000, "month", { usage_type: "metered" })] }),
         1900,
+      ],
+      [
+        "more fixed prices than a bill shows, and use on top",
+        1,
+        "usd",
+        (a) => ({
+          items: [
+            a.item(5000, "month", { usage_type: "metered" }),
+            ...Array.from({ length: 11 }, () => a.item(100)),
+          ],
+          taxed: 10,
+        }),
+        1210,
       ],
       ["whole units only", 1, "isk", (a) => ({ items: [a.item(100_000, "year")] }), 8300],
       ["three decimals", 1, "kwd", (a) => ({ items: [a.item(59_990, "year")] }), 4990],
@@ -64,13 +70,19 @@ test("a reward waits while there is no month to give, and arrives once there is"
       (o) => o.subscribes({ items: [o.account.item(500, "month", { usage_type: "metered" })] }),
       "failed",
     ],
+    [
+      // Stripe's estimate only holds the monthly part.
+      "monthly and yearly together",
+      (o) => o.subscribes({ items: [o.account.item(1000), o.account.item(12_000, "year")] }),
+      "failed",
+    ],
   ]) {
     const one = await earned(t, reward("months"));
     set(one);
     assert.equal(await one.ask(), reason, what);
     assert.equal(one.credit(), 0);
     if (reason === "failed")
-      assert.match(one.logs[0], /no fixed price to take a month of \(price_unknown, rfg_/);
+      assert.match(one.logs[0], /no single fixed price to take a month of \(price_unknown, rfg_/);
     else if (reason === "customer_not_found")
       assert.match(one.logs[0], /no customer for that person.*\(customer_not_found, rfg_/);
     else assert.deepEqual(one.logs, [], what);
@@ -171,6 +183,19 @@ test("what went back of an invoice was never paid", async (t) => {
       notes({ pre_payment_credit_notes_amount: 3300, post_payment_credit_notes_amount: 1100 }),
       5500,
     ],
+    ["a third back by a note, to the card", back({ card: 3300 }), 6600],
+    ["a third to the card and a third as credit", back({ card: 3300, credit: 3300 }), 3300],
+    [
+      "a third refunded and a third as credit",
+      (o, plan) => {
+        const invoice = o.account.pay(plan);
+        o.account.refund(o.account.chargeOf(invoice.id), 3300);
+        o.account.creditNote(invoice, { credit: 3300 });
+      },
+      3300,
+    ],
+    ["to the card, as credit and in cash", back({ card: 3300, credit: 1100, outside: 2200 }), 3300],
+    ["all of it, in two ways", back({ card: 3300, credit: 6600 }), null],
     ["everything off before", notes({ pre_payment_credit_notes_amount: 9900 }), null],
     [
       "paid in two parts, one refunded",
@@ -197,8 +222,31 @@ test("what went back of an invoice was never paid", async (t) => {
   function charged({ account }, plan) {
     return account.chargeOf(account.pay(plan).id);
   }
+  function back(parts) {
+    return ({ account }, plan) => account.creditNote(account.pay(plan), parts);
+  }
   function notes(more) {
     return ({ account }, plan) => account.pay(plan, more);
+  }
+});
+
+test("a key that may not read credit notes is told so, once it matters", async (t) => {
+  const refused = Object.assign(new Error("sk_test_secret"), { type: "StripePermissionError" });
+  for (const [parts, refund, answer] of [
+    [{ credit: 3300 }, 3300, "failed"],
+    // Stripe says enough about these without the notes.
+    [{ credit: 3300 }, 0, "given"],
+    [null, 3300, "given"],
+  ]) {
+    const one = await earned(t, reward("months"));
+    const invoice = one.account.pay(one.subscribes({ items: [one.account.item(9900)] }, null));
+    if (refund) one.account.refund(one.account.chargeOf(invoice.id), refund);
+    if (parts) one.account.creditNote(invoice, parts);
+    one.account.fail("creditNotes.list", refused);
+    assert.equal(await one.ask(), answer);
+    assert.equal(one.credit(), answer === "given" ? 6600 : 0);
+    if (answer === "failed")
+      assert.match(one.logs[0], /\(stripe_permission_missing: Credit Notes, rfg_/);
   }
 });
 
@@ -415,6 +463,21 @@ test("each price is looked up once, a few at a time, whatever the invoice’s le
   client.invoices.listLineItems = async () => ({ data: [{ id: "il_x" }], has_more: true });
   assert.equal(await one.ask(client), "failed");
   assert.match(one.logs[0], /\(too_many_lines, rfg_/);
+});
+
+test("an old invoice that was paid late counts from when it was paid", async (t) => {
+  for (const older of [false, true]) {
+    // The first of these is the oldest one, and was paid last.
+    const { answer, given } = await after(
+      t,
+      [
+        [10, 900],
+        [45, 1900],
+      ],
+      { older },
+    );
+    assert.deepEqual([answer, given], [{ status: "given" }, 900]);
+  }
 });
 
 test("invoices are read as far back as the friend’s payment, and no further", async (t) => {
