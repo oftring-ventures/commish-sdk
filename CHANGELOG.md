@@ -22,6 +22,9 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   Any other reward calls a function you write. Each payment of a friend is reported with
   its amount and currency, and so is what goes back later. With a Live key, everything
   stays quiet until someone presses Go Live in Commish.
+- `commish keys --live` makes the Live key for referrals and saves it with your host's
+  production secrets, with your own Vercel command-line tool or as a private file to copy.
+  It waits until your site uses the key.
 
 ### Security
 

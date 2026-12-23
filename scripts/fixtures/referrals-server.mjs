@@ -53,8 +53,10 @@ export async function startReferralsServer({
     requests: [],
     setups: new Map(),
     keys: new Set(keys),
-    /** What Commish knows about each Live key, by its hash. */
+    /** The request for each Live key, by the key's hash. */
     live: new Map(),
+    /** Whether this workspace may not use Live. */
+    suspended: false,
     code: null,
     customers: new Map(),
     friends: new Map(),
@@ -122,6 +124,61 @@ export async function startReferralsServer({
     state.live.set(hashOf(key), { status: "approved", used: false, live });
     return state.live.get(hashOf(key));
   };
+  /** Answers the newest request for a Live key, as a person would in the browser. */
+  const answerLive = (status = "approved") => {
+    const request = [...state.live.values()].at(-1);
+    if (request?.status === "pending") request.status = status;
+    return request;
+  };
+  function liveRequest(method, path, key, body) {
+    const hash = path === "" && method === "POST" ? body?.keyHash : hashOf(key);
+    if (path === "" && method === "POST") {
+      if (key.startsWith("cm_live_")) throw refuse(403, "test_only");
+      if (!state.keys.has(key)) throw refuse(401, "invalid_api_key");
+      if (state.suspended) throw refuse(403, "workspace_suspended");
+      if (!only(body, ["keyHash"]) || !/^[a-f0-9]{64}$/.test(hash)) throw invalid();
+      if (state.live.has(hash) && state.live.get(hash).project !== key)
+        throw refuse(409, "setup_conflict");
+      if (!state.live.has(hash)) {
+        const live = [...state.live.values()].some((item) => item.live);
+        for (const [other, item] of state.live)
+          if (item.project === key && item.status === "pending") state.live.delete(other);
+        state.live.set(hash, {
+          project: key,
+          requestId: `rlr_${hash.slice(0, 32)}`,
+          projectName: "Fixture",
+          pairingCode: `${hash.slice(32, 36)}-${hash.slice(36, 40)}`.toUpperCase(),
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          status: "pending",
+          workspaceId: "wrk_fixture000001",
+          applicationId: "app_fixture000001",
+          saved: null,
+          used: false,
+          live,
+        });
+        const { project: _, ...first } = state.live.get(hash);
+        return first;
+      }
+    }
+    const request = state.live.get(hash);
+    if (!request) throw refuse(401, "invalid_referral_key");
+    if (request.status === "pending" && Date.now() > Date.parse(request.expiresAt))
+      request.status = "expired";
+    if (state.approve === "at_once") answerLive();
+    if (path === "/saved" && method === "POST") {
+      if (request.status !== "approved") throw refuse(409, "setup_not_approved");
+      const named = /^https:\/\/(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
+      if (
+        !only(body, ["on", "site"]) ||
+        !["vercel", "file"].includes(body.on) ||
+        !(body.site === null || named.test(body.site))
+      )
+        throw refuse(422, "invalid_request");
+      request.saved = body;
+    }
+    const { project: _, ...answer } = request;
+    return answer;
+  }
   function report(method, path, body, liveKey) {
     if (liveKey) liveKey.used = true;
     const on = liveKey?.live ?? true;
@@ -413,6 +470,16 @@ export async function startReferralsServer({
         response.writeHead(200, { "content-type": "text/plain" });
         return response.end("Connected. Go back to your terminal.");
       }
+      // The first visit allows the newest Live key, and one after the site uses it goes Live.
+      if (
+        request.method === "GET" &&
+        /^\/dashboard\/workspace\/setup\/\w+\/referrals$/.test(pathname)
+      ) {
+        const newest = answerLive();
+        if (newest?.used) newest.live = true;
+        response.writeHead(200, { "content-type": "text/plain" });
+        return response.end(newest?.live ? "Live." : "Allowed. Go back to your terminal.");
+      }
       if (!keyPattern.test(key)) throw refuse(401, "invalid_api_key");
       if (request.method === "POST" && request.headers["content-type"] !== "application/json")
         throw refuse(415, "invalid_request");
@@ -439,6 +506,9 @@ export async function startReferralsServer({
         }
         return send(200, { data: setupAnswer(key) });
       }
+      const forLive = /^\/api\/cli\/referrals\/live(|\/saved)$/.exec(pathname)?.[1];
+      if (forLive !== undefined)
+        return send(200, { data: liveRequest(request.method, forLive, key, body) });
       const liveKey = state.live.get(hashOf(key));
       if (liveKey?.status !== "approved" && !state.keys.has(key))
         throw refuse(401, "invalid_api_key");
@@ -462,6 +532,7 @@ export async function startReferralsServer({
     fail,
     approveSetup,
     allowLiveKey,
+    answerLive,
     handOutAgain,
     close: () =>
       new Promise((resolve) => {

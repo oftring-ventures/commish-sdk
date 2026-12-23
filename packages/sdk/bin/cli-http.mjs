@@ -90,6 +90,10 @@ const safeCodes = new Set([
   "origin_not_public",
   "busy",
   "setup_conflict",
+  "setup_not_approved",
+  "invalid_referral_key",
+  "test_only",
+  "workspace_suspended",
 ]);
 export async function requestJson(url, init, fetcher = fetch) {
   let response;

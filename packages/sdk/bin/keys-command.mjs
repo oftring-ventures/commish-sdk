@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { argumentsFor, errorReceipt, fail, missingInput } from "./cli-http.mjs";
+import { runLiveCommand } from "./live-command.mjs";
 import { managementClient } from "./management-client.mjs";
 import { readSetupFile, writeSetupFile } from "./setup-files.mjs";
 import { protectPrivateState } from "./setup-progress.mjs";
@@ -8,6 +9,7 @@ export const keysHelp = () => ({
   version: 1,
   status: "help",
   commands: ["keys create", "keys rotate"],
+  referrals: "keys --live saves the Live key for referrals with your host: keys --live --help",
   flags: [
     "--auth-file <path>",
     "--mode test|live",
@@ -189,6 +191,9 @@ export async function runKeysCommand(
   args,
   { out = console.log, diagnostic = console.error, ...options } = {},
 ) {
+  // The key for referrals is another kind, and a person allows it in the browser.
+  if (args.includes("--live") && !["create", "rotate"].includes(args[0]))
+    return runLiveCommand(args, { out, diagnostic, ...options });
   try {
     out(JSON.stringify(await executeKeys(args, options)));
     return 0;

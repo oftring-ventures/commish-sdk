@@ -25,6 +25,7 @@ import {
   savedKey,
   saveKey,
   startState,
+  stateFile,
 } from "./referrals-state.mjs";
 import { readSetupFile, replaceSetupFile, writeSetupFile } from "./setup-files.mjs";
 
@@ -115,8 +116,7 @@ const guidance = {
     "This project was connected under another name. Run this again with --name and that name.",
   install_failed: ({ run }) =>
     `@commish/sdk couldn’t be added. Run “${run}” to see why, then run this again.`,
-  invalid_setup_progress:
-    ".commish/referrals/setup.json can’t be read. Delete it, then run this again.",
+  invalid_setup_progress: `${stateFile} can’t be read. Delete it, then run this again.`,
   invalid_arguments: "See “commish add referrals --help”.",
 };
 function checkedSetup(value) {

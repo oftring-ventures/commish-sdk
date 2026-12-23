@@ -16,11 +16,14 @@ export function openSetupBrowser(url, { platform = process.platform, launch = sp
     (/^\/dashboard\/workspace\/wrk_[A-Za-z0-9_-]{12,}\/settings$/.test(parsed.pathname) ||
       /^\/cli\/setup\/workspace\/wrk_[A-Za-z0-9_-]{12,}\/stripe$/.test(parsed.pathname)) &&
     /^\?mode=(test|live)$/.test(parsed.search);
+  const goLive =
+    /^\/dashboard\/workspace\/setup\/wrk_[A-Za-z0-9_-]{12,}\/referrals$/.test(parsed.pathname) &&
+    /^\?project=app_[A-Za-z0-9_-]{12,}$/.test(parsed.search);
   if (
     parsed.username ||
     parsed.password ||
     parsed.hash ||
-    !(pairing || stripe) ||
+    !(pairing || stripe || goLive) ||
     !(
       parsed.protocol === "https:" ||
       (parsed.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(parsed.hostname))
