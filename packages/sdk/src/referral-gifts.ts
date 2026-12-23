@@ -184,16 +184,19 @@ export async function firstPaidInvoice(
   const { list } = stripe.invoices;
   if (!list) throw new ReferralsError("stripe_client_required");
   const found = await Promise.all(
-    subscriptions.map((subscription) =>
-      list.call(stripe.invoices, {
-        subscription: idOf(subscription),
-        status: "paid",
-        limit: 100,
-      } as never),
-    ),
+    subscriptions.map(async (subscription) => {
+      const own: Fields[] = [];
+      const of = { subscription: idOf(subscription), status: "paid" };
+      // The newest come first, so the first payment is on the last page.
+      for await (const invoice of allOf("invoices", (page) =>
+        list.call(stripe.invoices, { ...of, ...(page as Fields) } as never),
+      ))
+        own.push(invoice);
+      return own;
+    }),
   );
   const [first] = found
-    .flatMap(({ data }) => data.map(fields))
+    .flat()
     .filter((invoice) => Number(invoice.amount_paid) > 0)
     .sort((a, b) => paidAt(a) - paidAt(b));
   return first ?? null;

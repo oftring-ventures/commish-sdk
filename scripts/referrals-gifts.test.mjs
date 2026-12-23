@@ -436,7 +436,8 @@ test("a payment that was never reported is found by the name in its metadata", a
   const lena = account.subscribe(account.addCustomer(), { metadata: { commish_friend: "lena" } });
   account.pay(lena, { amount: 0 });
   const first = account.pay(lena);
-  account.pay(lena);
+  // More than Stripe shows at once.
+  for (let i = 0; i < 101; i += 1) account.pay(lena);
   account.fail("subscriptions.search");
   await one.ask();
   assert.equal(state.friends.get("lena").status, "joined");
