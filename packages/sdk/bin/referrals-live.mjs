@@ -185,14 +185,20 @@ async function findHost(root, { host }, state, { tools = systemTools, signal }) 
   const isSaved = !host && state?.saved === on;
   if (on === "file") return { on, isSaved, save: (key) => saveToFile(root, key) };
   const link = vercelLink(root);
-  if (!isSaved || (link && link.projectId !== state.savedTo))
-    return openVercel(root, { tools, signal });
+  const isOurs = state?.saved === "vercel" && link?.projectId === state.savedTo;
+  const open = () =>
+    openVercel(root, { tools, signal }).catch((error) => {
+      // Then the one that covers more than production by now is the Live key itself.
+      if (isOurs && error.message === "vercel_key_shared") fail("vercel_key_spread");
+      throw error;
+    });
+  if (!isSaved || (link && link.projectId !== state.savedTo)) return open();
   try {
-    const found = await openVercel(root, { tools, signal });
+    const found = await open();
     return { ...found, isSaved: found.hasKey };
   } catch (error) {
     // Vercel can't be asked now. The wait goes on, and says what to do about a lost key.
-    if (signal.aborted) throw error;
+    if (signal.aborted || error.message === "vercel_key_spread") throw error;
     return { on, project: state.savedTo, isSaved };
   }
 }

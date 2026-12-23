@@ -66,6 +66,8 @@ const guidance = {
   vercel_unavailable: `Vercel didn’t say which secrets this project has. Run this again. ${otherHost}`,
   vercel_key_shared:
     "On Vercel, one COMMISH_REFERRALS_KEY is set for production and other environments together, so a Live key would reach all of them. In your project’s settings on Vercel, take production off that one, then run this again.",
+  vercel_key_spread:
+    "On Vercel, COMMISH_REFERRALS_KEY covers other environments besides production by now, so your Live key reaches those too. In your project’s settings on Vercel, leave only production on it, then run this again.",
   vercel_save_failed: `Vercel didn’t confirm that it saved the key. Your account may not be allowed to change production there. Run this again. ${otherHost}`,
   invalid_arguments: "See “commish keys --live --help”.",
 };

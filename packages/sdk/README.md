@@ -784,7 +784,7 @@ customer gets a link. If the command stops earlier, the same command goes on whe
   the command says so if Vercel doesn't mark it. It never signs in, links, installs or
   deploys, and says which command to run when one of those is missing. If one
   `COMMISH_REFERRALS_KEY` covers production and other environments together, it stops, because
-  a Live key would reach all of them.
+  a Live key would reach all of them. It also stops when that happens after it saved the key.
 - **On any other host** it writes the key to `.commish/referrals/.env.live.local`, a private file
   git ignores. Copy the line to your host's production secrets and delete the file. Add
   `--site https://your-site.com`, so that it can see when your site uses the key.

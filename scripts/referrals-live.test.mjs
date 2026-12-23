@@ -348,6 +348,31 @@ test("a key that covers other environments too is never written over", async (t)
   assert.deepEqual(vercel.envs(), [shared]);
 });
 
+test("a Live key that reaches other environments after it was saved is said on the next run", async (t) => {
+  const { app, server, run, saved } = await project(t);
+  const vercel = onVercel(t, app);
+  assert.equal((await run()).code, 2);
+  const { key } = saved();
+  const cover = (target) =>
+    vercel.change(({ projects }) => {
+      projects[0].envs[0].target = target;
+    });
+  cover(["production", "preview"]);
+  const { code, receipt } = await run(["--json"]);
+  assert.deepEqual([code, receipt.code], [1, "vercel_key_spread"]);
+  // Taking production off would leave the Live key where it doesn’t belong.
+  assert.match((await run()).text.replace(/\s+/g, " "), /leave only production on it/);
+  assert.deepEqual(
+    vercel.envs().map(({ value }) => value),
+    [key],
+  );
+
+  cover(["production"]);
+  assert.equal((await run()).code, 2);
+  assert.equal(saved().key, key);
+  assert.equal(server.state.live.size, 1);
+});
+
 test("a failed save leaves the old key in place, shows nothing Vercel printed, and can go on", async (t) => {
   const { app, server, run, saved } = await project(t);
   const vercel = onVercel(t, app);
