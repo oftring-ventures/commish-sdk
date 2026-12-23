@@ -39,6 +39,17 @@ declare const stripe: Stripe;
 export const wrong = async () =>
   // @ts-expect-error
   stripe.checkout.sessions.create(await createReferrals().checkout("a", { mode: 5 }));
+const paid = { friendId: "a", paymentId: "in_1", paidAt: new Date(), sameCard: null };
+export const right = () =>
+  createReferrals().payment({ ...paid, amount: 1900, currency: "usd" });
+export const incomplete = () => [
+  // @ts-expect-error
+  createReferrals().payment({ ...paid, amount: 1900 }),
+  // @ts-expect-error
+  createReferrals().payment({ ...paid, currency: "usd" }),
+  // @ts-expect-error
+  createReferrals().refund({ friendId: "a", paymentId: "in_1" }),
+];
 `,
     });
     if (said === null) return t.skip(offline);

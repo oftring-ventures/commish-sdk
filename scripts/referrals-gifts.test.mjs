@@ -62,10 +62,12 @@ test("a payment that only went back in part still earns the reward", async (t) =
 
   const several = await earned(t, reward("credits", 10));
   const [first] = several.account.state.charges.values();
+  first.amount = 1400;
   several.account.charge(several.invoice, 500);
   several.account.refund(first);
   assert.equal(await several.ask(), "given");
   const all = await earned(t, reward("credits", 10));
+  all.account.chargeOf(all.invoice.id).amount = 1400;
   const second = all.account.charge(all.invoice, 500);
   for (const charge of [all.account.chargeOf(all.invoice.id), second]) all.account.refund(charge);
   assert.equal(await all.ask(), "refunded");

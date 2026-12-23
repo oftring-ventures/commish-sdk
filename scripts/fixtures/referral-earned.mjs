@@ -46,8 +46,8 @@ export async function earned(t, given = reward("dollars", 10), { amount, older =
     metadata: { [FRIEND_METADATA]: "omar" },
   });
   const invoice = account.pay(friend, { amount: amount ?? 1900 });
-  const paid = { friendId: "omar", paidAt: new Date(), sameCard: false };
-  await referrals.payment({ ...paid, paymentId: invoice.id });
+  const paid = { friendId: "omar", paidAt: new Date(), sameCard: false, currency: "usd" };
+  await referrals.payment({ ...paid, paymentId: invoice.id, amount: invoice.amount_paid });
   await referrals.request("POST", "/test-wait", { friendId: "omar" });
   const [mine] = [...server.state.gifts.values()].filter(({ gift }) => gift.for === "customer");
   assert.equal(mine.gift.paymentId, invoice.id);

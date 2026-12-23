@@ -72,14 +72,17 @@ export function checkedGift(gift: Fields): Claimed {
   return gift as Claimed;
 }
 
-/** Every charge of a payment, by the ID it was reported with, and when it was paid. */
+/** The charges of a payment, by the ID it was reported with, what it came to, and when. */
 async function paymentOf(
   id: string,
   stripe: StripeReader,
-): Promise<{ charges: Fields[]; at: number }> {
+): Promise<{ charges: Fields[]; paid?: unknown; at: number }> {
   if (id.startsWith("in_")) {
     const invoice = fields(await stripe.invoices.retrieve(id));
-    return { charges: await chargesFor(invoice, stripe), at: paidAt(invoice) };
+    // A business can take a payment off an invoice again, which then shows no charges.
+    if (invoice.status !== "paid") throw new ReferralsError("invoice_not_paid");
+    const charges = await chargesFor(invoice, stripe);
+    return { charges, paid: invoice.amount_paid, at: paidAt(invoice) };
   }
   if (!/^(?:ch|py|pi)_/.test(id)) throw new ReferralsError("payment_unknown");
   const charge = id.startsWith("pi_")
@@ -190,11 +193,11 @@ export async function giveGift(
   // A payment nobody can look up any more was made 30 days ago or earlier.
   let friendPaid = monthAgo();
   if (gift.for === "customer" && typeof paymentId === "string") {
-    const { charges, at } = await paymentOf(paymentId, client());
+    const { charges, paid, at } = await paymentOf(paymentId, client());
     if (Number.isFinite(at)) friendPaid = at;
-    const money = await moneyOf(charges, client());
-    if (money === "returned") return { status: "refunded" };
-    if (money === "disputed") throw new ReferralsError("dispute_open");
+    const money = await moneyOf(charges, client(), paid);
+    if (money.all) return { status: "refunded" };
+    if (money.disputed) throw new ReferralsError("dispute_open");
   }
   if (!inStripe) {
     const given = await giveReward?.({
@@ -218,18 +221,18 @@ export async function giveGift(
   return { status: "given" };
 }
 
-/** The first invoice a friend paid, found by the name their checkout gave them. */
-export async function firstPaidInvoice(
+/** The invoices a friend paid, oldest first, found by the name their checkout gave them. */
+export async function paidInvoices(
   subscriptions: unknown[],
   stripe: StripeReader,
-): Promise<Fields | null> {
+): Promise<Fields[]> {
   const { list } = stripe.invoices;
   if (!list) throw new ReferralsError("stripe_client_required");
   const found = await Promise.all(
     subscriptions.map(async (subscription) => {
       const own: Fields[] = [];
       const of = { subscription: idOf(subscription), status: "paid" };
-      // The newest come first, so the first payment is on the last page.
+      // Stripe shows a hundred at a time, the newest first.
       for await (const invoice of allOf("invoices", (page) =>
         list.call(stripe.invoices, { ...of, ...(page as Fields) } as never),
       ))
@@ -237,9 +240,8 @@ export async function firstPaidInvoice(
       return own;
     }),
   );
-  const [first] = found
+  return found
     .flat()
     .filter((invoice) => Number(invoice.amount_paid) > 0)
     .sort((a, b) => paidAt(a) - paidAt(b));
-  return first ?? null;
 }

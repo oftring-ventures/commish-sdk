@@ -622,11 +622,13 @@ The files are yours. They call `@commish/sdk/referrals` on your server with
 - the ID and the name of anyone who opens the card, because it makes their link
   then. A name with an “@” in it is left out.
 - that a link was opened, by its code.
-- a friend's ID, and the ID and time of each invoice they pay or get back. Their
-  name stays in your app unless they open the card themselves.
-- whether that invoice was paid with a card of the customer who shared: yes, no or
-  unknown. No card, address or Stripe ID goes with it.
-- never an email address, unless your app uses one as the ID.
+- for each payment of a friend, renewals too: the friend's ID in your app, the ID of
+  the invoice in Stripe, the time, the amount and the currency. If money goes back later,
+  how much. Commish uses it to show you what your referrals bring in.
+- whether a friend's first payment was made with a card of the customer who shared: yes,
+  no or unknown.
+- never a friend's name, unless they open the card themselves, and never an email
+  address, a card or a Stripe key.
 
 `commish add referrals --help` lists the options and exit codes.
 
@@ -643,9 +645,10 @@ response is sent and at most about once a minute.
 | Credits, gigabytes, seats, your own unit | Your `giveReward` | Your `giveReward` |
 
 Before a customer gets anything, your app looks in Stripe what became of the friend's
-payment. Refunded in full or lost in a dispute, it earns nothing. While a dispute is
-open, or Stripe can't be asked, the reward waits. Any refund you report ends a reward for
-as long as it hasn't been given. What was given stays.
+payment. Refunded in full it earns nothing, and neither does one with a lost dispute,
+even about a part of it. While a dispute is open, or Stripe can't be asked, the reward
+waits. A full refund or a lost dispute you report ends a reward for as long as it hasn't
+been given. What was given stays.
 
 A month is worth the lowest price the customer paid for one from the day their friend paid
 until now, or today's price if that is lower. A payment that was refunded or is disputed
@@ -673,12 +676,38 @@ What this writes to your Stripe account:
 - `commish_friend`, with your own ID for the friend, in their subscription's metadata,
   and `commish_friend_dollars` when their dollars come as credit.
 
+### Events from Stripe
+
+`referralPayment` reads every event your webhook passes on. In Live, have Stripe send at
+least these. `stripe listen` already sends all of them in Test.
+
+| Event | For |
+| --- | --- |
+| `invoice.paid` | Each payment of a friend |
+| `charge.refunded` | How much of a payment went back |
+| `charge.dispute.closed` | A payment lost in a dispute |
+| `charge.dispute.created` | The same, for a bank debit that is lost right away |
+| `customer.subscription.created`, `customer.subscription.updated` | A friend's dollars that come as credit |
+
+Any other event helps too, because waiting rewards are given when one arrives. Without
+the two about disputes everything works, and a dispute lost before a reward is given
+still ends it. Only the total Commish shows you stays too high.
+
 ### Limits
 
+- Refunds are added up over every charge of an invoice, without what was paid beyond the
+  invoice. All of it ends a reward that wasn't given yet. A part doesn't, also when that
+  part is one whole charge out of several.
+- A dispute you lost counts as all of the payment, whatever part it was about, so the
+  total Commish shows you can be slightly low.
+- Money that comes back to you later isn't added again, such as a refund that was
+  canceled or a dispute won late.
 - A payment or refund is reported after your webhook has answered, and a report that
   fails is tried again right there. If every try fails, your log names the
-  event. If your host stops it first, nothing is logged. A lost payment is looked for in
-  Stripe a while later. A lost refund is noticed before the reward is given.
+  event. If your host stops it first, nothing is logged. A friend whose
+  first payment was lost is looked for in Stripe a while later, with everything they paid
+  by then. A lost refund is noticed before the reward is given. The total Commish shows
+  you misses a lost refund, and a later payment that was lost. Resend those in Stripe.
 - A sign-up that can't be reported is reported at that friend's Checkout instead. If
   Commish can't be reached then either, the friend isn't counted.
 - When a friend pays, your webhook compares the card's fingerprint in Stripe with the

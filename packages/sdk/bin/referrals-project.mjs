@@ -510,7 +510,7 @@ const byHand = {
   }),
   webhook: (project, file) => ({
     file,
-    instruction: `${file ? `In ${file}` : "In your Stripe webhook"}, right after the event’s signature is checked, call referralPayment with the event and your Stripe client.`,
+    instruction: `${file ? `In ${file}` : "In your Stripe webhook"}, right after the event’s signature is checked, call referralPayment with the event and your Stripe client. The events it uses most are invoice.paid, charge.refunded and charge.dispute.closed.`,
     snippet: `${importOf(project, "referralPayment")}\n\nreferralPayment(event, stripe);`,
   }),
   checkout: (project, file, why) => ({
