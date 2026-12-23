@@ -139,6 +139,28 @@ test("unknown code gets instructions, and counts as done once the calls are ther
   assert.deepEqual(left(planFor(app).plan), []);
 });
 
+test("Supabase’s secret key is used by name, and only where the project has one", (t) => {
+  const url = "NEXT_PUBLIC_SUPABASE_URL=https://x.example.test\n";
+  const js = { "@supabase/supabase-js": "2.0.0" };
+  for (const [saved, dependencies, used] of [
+    [`${url}SUPABASE_SECRET_KEY=sb_secret_value\n`, js, "SUPABASE_SECRET_KEY"],
+    [`${url}SUPABASE_SERVICE_ROLE_KEY=ey.value\n`, js, "SUPABASE_SERVICE_ROLE_KEY"],
+    [`${url}SUPABASE_SECRET_KEY=\n`, js, null],
+    ["SUPABASE_SECRET_KEY=sb_secret_value\n", js, null],
+    [`${url}SUPABASE_SECRET_KEY=sb_secret_value\n`, {}, null],
+  ]) {
+    const app = referralsApp(t, {
+      dependencies: { "better-auth": null, "@supabase/ssr": "1.0.0", ...dependencies },
+      files: { "lib/auth.ts": null, "lib/supabase/server.ts": "", ".env.local": saved },
+    });
+    const { body } = planFor(app).plan.files[0];
+    assert.equal(/process\.env\.(SUPABASE_\w*KEY)/.exec(body)?.[1] ?? null, used);
+    assert.equal(body.includes("commish:fill-in"), !used);
+    assert.equal(body.includes('"@supabase/supabase-js"'), Boolean(used));
+    assert.doesNotMatch(body, /sb_secret_value|ey\.value|undefined__/);
+  }
+});
+
 test("every instruction, followed as it is printed, ticks its step", (t) => {
   const auth =
     'import { betterAuth } from "better-auth";\nexport const auth = betterAuth(options);\n';

@@ -4,7 +4,7 @@ import { withoutTypes } from "./referrals-source.mjs";
 
 /** Every file the command writes starts with this, so a later run knows its own. */
 export const referralMarker = "Added by “commish add referrals”";
-/** On the one function a person may have to write, until they have. */
+/** On each function a person may have to write, until they have. */
 export const fillInMarker = "commish:fill-in";
 
 const template = (name) => readFileSync(new URL(`../templates/${name}`, import.meta.url), "utf8");
@@ -14,24 +14,34 @@ const people = {
   supabase: "person-supabase.ts",
 };
 const personBlock = /\/\/ person:start\n([\s\S]*?)\/\/ person:end\n/;
+const stripeBlock = /\/\/ stripe:start\n([\s\S]*?)\/\/ stripe:end\n/;
 
 function specifier(from, to) {
   const path = posix.relative(posix.dirname(from), to.replace(/\.[jt]sx?$/, ""));
   return path.startsWith(".") ? path : `./${path}`;
 }
-// The reader of who is signed in, and the imports only it needs.
-function withPerson(main, kind) {
-  if (!people[kind]) return main.replace(personBlock, "$1");
+// The readers of who is signed in and how Stripe knows them, and the imports only they
+// need. Supabase shows an address to nobody but a secret key, so without one it's asked.
+function withPerson(main, auth) {
+  if (!people[auth?.kind]) return main.replace(personBlock, "$1").replace(stripeBlock, "$1");
+  const { kind, admin } = auth;
   const source = template(people[kind]);
+  const known = kind !== "supabase" || admin;
   const imports = source
     .slice(0, source.indexOf("// person:start"))
     .split("\n")
     .filter(
-      (line) => line.startsWith("import ") && !/ from "(?:\.\/referrals|next\/headers)"/.test(line),
+      (line) =>
+        line.startsWith("import ") &&
+        !/ from "(?:\.\/referrals|next\/headers|@commish\/sdk\/referrals)"/.test(line) &&
+        (known || !line.includes('"@supabase/supabase-js"')),
     );
   return main
     .replace(/(from "@commish\/sdk\/referrals";\n)/, (line) => `${line}${imports.join("\n")}\n`)
-    .replace(personBlock, () => personBlock.exec(source)[1]);
+    .replace(personBlock, () => personBlock.exec(source)[1])
+    .replace(stripeBlock, (_, asked) => (known ? stripeBlock.exec(source)[1] : asked))
+    .replaceAll("__SUPABASE_URL__", admin?.url)
+    .replaceAll("__SUPABASE_KEY__", admin?.key);
 }
 // Older shadcn themes keep colours as bare numbers, which only hsl() understands.
 const withNumbers = (css) =>
@@ -57,7 +67,7 @@ export function referralFiles(
   const lib = `${code}lib/referrals.ts`;
   const components = `${code}components/referrals`;
   const wanted = [
-    [lib, withPerson(template("referrals.ts"), auth?.kind)],
+    [lib, withPerson(template("referrals.ts"), auth)],
     [`${components}/referrals.tsx`, template("widget.tsx")],
     [`${components}/share-link.tsx`, template("share-link.tsx")],
     [`${components}/words.ts`, template("words.ts")],

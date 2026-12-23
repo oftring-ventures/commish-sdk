@@ -7,6 +7,7 @@ import {
   ReferralsError,
 } from "../packages/sdk/dist/referrals.js";
 import { startReferralsServer } from "./fixtures/referrals-server.mjs";
+import { stripeAccount } from "./fixtures/stripe-account.mjs";
 
 const key = `cm_test_rk_${"k".repeat(43)}`;
 async function fixture(t, options = {}) {
@@ -389,6 +390,7 @@ test("whoever checks out while Commish is down is named, and only a friend’s p
   const pays = (id, { subscription_data }) =>
     referrals.stripeEvent(
       event("invoice.paid", invoice({ id, parent: { subscription_details: subscription_data } })),
+      stripeAccount().client(),
     );
   logs.length = 0;
   await pays("in_2", named("stranger-1"));

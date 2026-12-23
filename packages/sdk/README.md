@@ -624,6 +624,8 @@ The files are yours. They call `@commish/sdk/referrals` on your server with
 - that a link was opened, by its code.
 - a friend's ID, and the ID and time of each invoice they pay or get back. Their
   name stays in your app unless they open the card themselves.
+- whether that invoice was paid with a card of the customer who shared: yes, no or
+  unknown. No card, address or Stripe ID goes with it.
 - never an email address, unless your app uses one as the ID.
 
 `commish add referrals --help` lists the options and exit codes.
@@ -637,8 +639,16 @@ The files are yours. They call `@commish/sdk/referrals` on your server with
   leaves the reward in place. Sending the event again from Stripe reports either.
 - A sign-up that can't be reported is reported at that friend's Checkout instead. If
   Commish can't be reached then either, the friend isn't counted.
-- Whether a friend paid with the card of the customer who shared isn't checked. Every
-  payment is reported as “not the same card”.
+- When a friend pays, your webhook compares the card's fingerprint in Stripe with the
+  saved cards of the customer who shared. A match doesn't stop anything in your app: you
+  decide about that reward in Commish. Apple Pay and Google Pay can give a card another
+  fingerprint, and Link, a bank account or a customer without a saved card has none to
+  compare. Those payments count as usual.
+- `personInStripe` in your `lib/referrals.ts` says how Stripe knows someone: a Stripe
+  customer ID if you keep it, otherwise an email address. An address that several Stripe
+  customers share is only used when exactly one of them has a subscription. With
+  Supabase it needs a secret key in your environment. Without one, or without a login
+  the command knows, you write that function, and nothing is compared until you do.
 - A friend's free month is only for a first subscription, and Stripe has to confirm
   it: `withReferral` needs your Stripe client as its second argument, and looks the
   friend up with `subscriptions.list` and `subscriptions.search`. When it can't, the
@@ -656,13 +666,15 @@ The files are yours. They call `@commish/sdk/referrals` on your server with
 ### Permissions of a restricted Stripe key
 
 A secret key needs nothing more. A restricted key needs these, besides what your
-Checkout already uses. With an older Stripe client that has no `invoicePayments`, it
-also needs to read Charges.
+Checkout already uses. If one is missing, your log says `stripe_permission_missing`,
+and Stripe's own log of requests names it.
 
 | Permission | Access | For |
 | --- | --- | --- |
 | Subscriptions | Read | Confirming a first subscription |
-| Invoices | Read | Finding which payment a refund belongs to |
+| Invoices | Read | Finding which payment a refund or a card belongs to |
+| Customers, Payment Methods | Read | Finding the customer who shared, and their saved cards |
+| Payment Intents, Charges | Read | Seeing which card paid |
 | Subscriptions | Write, in Test only | Letting the command end the free month early |
 
 ## Webhook verification and processing
