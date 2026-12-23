@@ -121,7 +121,7 @@ export async function followReferral(root, options) {
   };
   async function looking() {
     for (;;) {
-      const next = await checks.look(heard());
+      const next = await checks.look(heard(), answer?.reward?.kind ?? options.reward);
       if (signal.aborted) throw new CliError("interrupted");
       seen = next;
       for (const [step, { status, ...rest }] of Object.entries(next.steps))

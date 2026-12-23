@@ -8,7 +8,7 @@ import { applyEdits, findAll } from "./referrals-source.mjs";
 const present = { status: "present" };
 const unrecognized = { status: "unrecognized" };
 
-const unwrap = (node) =>
+export const unwrap = (node) =>
   ["TSNonNullExpression", "TSAsExpression", "TSSatisfiesExpression"].includes(node?.type)
     ? unwrap(node.expression)
     : node;

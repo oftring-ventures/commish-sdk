@@ -111,6 +111,7 @@ export function createChecks(
   };
   let project = readProject(root, { name });
   let plan = planReferrals(project);
+  let reward = null;
   const start = startCommand(project);
   let found = appUrl ?? null;
   let events = { sent: 0, last: 0 };
@@ -287,12 +288,16 @@ export function createChecks(
   }
 
   return {
-    /** One look at everything. `heard` is whether Commish has had a Stripe event. */
-    async look(heard) {
-      if (plan.steps.some((step) => step.missing.length))
+    /**
+     * One look at everything. `heard` is whether Commish has had a Stripe event, and
+     * `kind` what the business gives as a reward, once Commish has said so.
+     */
+    async look(heard, kind = null) {
+      if (kind !== reward || plan.steps.some((step) => step.missing.length))
         try {
           project = readProject(root, { name });
-          plan = planReferrals(project);
+          plan = planReferrals(project, kind);
+          reward = kind;
         } catch {
           // A file is being saved right now. The next look reads it whole.
         }

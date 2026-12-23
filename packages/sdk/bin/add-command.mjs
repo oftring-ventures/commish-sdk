@@ -41,7 +41,7 @@ export const addHelp = () => ({
     "--non-interactive",
   ],
   interpretation:
-    "Nothing in your code changes before a person approves in the browser. Then it stays until the first reward is earned, for up to an hour or --wait, counted from the start: it checks each of the five things, says how to fix what is missing, and skips the waiting in Test. To see whether Stripe’s events arrive it has Stripe’s own command-line tool create up to three test customers. The free month is ended with your project’s own Stripe test key, from this computer. Rerun the same command to go on where it stopped. With --json, progress goes to stderr as JSON lines and one receipt goes to stdout. The key stays in .env.local and .commish/, and is never printed.",
+    "Nothing in your code changes before a person approves in the browser. Then it stays until the first reward is earned, for up to an hour or --wait, counted from the start: it checks each of the five things, says how to fix what is missing, and skips the waiting in Test. Rewards in months and dollars are given in Stripe; for any other kind it asks you to write giveReward and rewardGiven in lib/referrals. To see whether Stripe’s events arrive it has Stripe’s own command-line tool create up to three test customers. The free month is ended with your project’s own Stripe test key, from this computer. Rerun the same command to go on where it stopped. With --json, progress goes to stderr as JSON lines and one receipt goes to stdout. The key stays in .env.local and .commish/, and is never printed.",
   progressEvents: [
     "plan",
     "authorization_required",
@@ -285,13 +285,13 @@ const plainChange = ({ path, before, after }) => ({
   lines: changedLines(before, after).map(([sign, number, text]) => `${sign}${number} ${text}`),
 });
 /** Writes what is missing, one whole file at a time, so a stopped run can go on. */
-function write(root, name, notify) {
-  let plan = planReferrals(readProject(root, { name }));
+function write(root, name, reward, notify) {
+  let plan = planReferrals(readProject(root, { name }), reward);
   for (const { path, body } of plan.files.filter((file) => !file.exists))
     writeSetupFile(root, path, body, { directoryMode: 0o755 });
   for (let round = 0; round < 50; round += 1) {
     // Read again after each change, because two of them can be in one file.
-    plan = planReferrals(readProject(root, { name }));
+    plan = planReferrals(readProject(root, { name }), reward);
     const [edit] = plan.steps.flatMap((step) => step.edits);
     if (!edit) return plan;
     notify({ ...plainChange(edit), edit });
@@ -337,7 +337,9 @@ export async function addReferrals(root, options, tools) {
   saveKey(root, state, defaultServer);
   notify({ status: "step_added", ...steps[0] });
   await install(root, project.manager, options, tools);
-  const added = write(root, options.name, notify);
+  // What the business gives decides which function is the developer's to write.
+  const reward = (await client("GET", "/api/v1/referrals"))?.reward?.kind ?? null;
+  const added = write(root, options.name, reward, notify);
   const missing = added.steps.flatMap((step) =>
     step.missing.map((todo) => ({ step: step.id, ...todo })),
   );
@@ -349,6 +351,7 @@ export async function addReferrals(root, options, tools) {
     ...tools,
     until,
     client,
+    reward,
   });
   return {
     version: 1,
@@ -370,11 +373,26 @@ const freeMonths = (n) => (n === 1 ? "free month" : `${n} free months`);
 function gained({ kind, customerAmount: amount, unitName } = {}) {
   if (kind === "months") return amount === 1 ? "a month" : `${amount} months`;
   if (kind === "dollars") return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
-  return `${amount} ${unitName}`;
+  const units = { credits: "credit", gigabytes: "GB", seats: "seat" };
+  const unit = units[kind];
+  if (!unit) return `${amount} ${unitName}`;
+  return `${amount} ${unit}${amount === 1 || kind === "gigabytes" ? "" : "s"}`;
 }
 /** The same events, for a person. */
 function terminalText(look, { interactive }) {
   const order = ["keys", "widget", "links", "signups", "payments"];
+  const instructed = new Set();
+  const byYou = ({ step, instruction, snippet }) => {
+    if (instructed.has(instruction)) return [];
+    instructed.add(instruction);
+    return [
+      "",
+      ...item(look, order.indexOf(step), "!", "One change is yours to make"),
+      ...wrap(instruction, look, "    "),
+      "",
+      ...snippet.split("\n").map((line) => `      ${line}`.trimEnd()),
+    ];
+  };
   const say = {
     plan: ({ found, steps }) => [
       ...mark(look),
@@ -408,8 +426,9 @@ function terminalText(look, { interactive }) {
     step: ({ step, state, detail, tip, run, snippet, byHand }) => {
       const title = stepTitles[step];
       if (state === "done") return item(look, order.indexOf(step), "✓", title, detail);
-      // A change to make by hand was said in full right after the files were added.
-      if (state !== "blocked" || byHand) return [];
+      if (state !== "blocked") return [];
+      // Most were said right after the files were added. A new kind of reward brings another.
+      if (byHand) return byYou({ step, instruction: tip, snippet });
       return [
         "",
         ...item(look, order.indexOf(step), "!", title),
@@ -459,13 +478,7 @@ function terminalText(look, { interactive }) {
         look,
       ),
     ],
-    edit_needed: ({ step, instruction, snippet }) => [
-      "",
-      ...item(look, order.indexOf(step), "!", "One change is yours to make"),
-      ...wrap(instruction, look, "    "),
-      "",
-      ...snippet.split("\n").map((line) => `      ${line}`.trimEnd()),
-    ],
+    edit_needed: byYou,
   };
   return (event) => say[event.status]?.(event) ?? [];
 }
