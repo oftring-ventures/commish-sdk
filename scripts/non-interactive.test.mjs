@@ -23,14 +23,14 @@ function directory(t) {
   return root;
 }
 
-test("only add listens to the terminal, for Enter, which --non-interactive switches off", () => {
+test("only the referral commands listen to the terminal, for Enter, which --non-interactive switches off", () => {
   const sources = [
     ...readdirSync(bin).map((name) => join(bin, name)),
     fileURLToPath(new URL("../launcher/bin/commish.mjs", import.meta.url)),
   ].filter((path) => path.endsWith(".mjs"));
   assert(sources.length > 20);
-  // scripts/referrals-add.test.mjs checks when that one listens.
-  for (const path of sources.filter((path) => !path.endsWith("/add-command.mjs")))
+  // scripts/referrals-add.test.mjs checks when they listen.
+  for (const path of sources.filter((path) => !path.endsWith("/referrals-run.mjs")))
     assert.doesNotMatch(
       readFileSync(path, "utf8"),
       /node:readline|node:tty|process\.stdin|\.question\(|\bprompt\(/,

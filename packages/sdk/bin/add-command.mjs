@@ -1,15 +1,23 @@
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { stripVTControlCharacters } from "node:util";
 import manifest from "../package.json" with { type: "json" };
-import { argumentsFor, CliError, errorReceipt, fail, requestJson } from "./cli-http.mjs";
+import { argumentsFor, CliError, fail } from "./cli-http.mjs";
 import { localOrigin } from "./referrals-checks.mjs";
 import { changedLines } from "./referrals-edits.mjs";
 import { followReferral } from "./referrals-follow.mjs";
-import { change, item, lookFor, mark, wrap } from "./referrals-look.mjs";
+import { change, item, mark, wrap } from "./referrals-look.mjs";
 import { foundIn, planReferrals, readProject } from "./referrals-project.mjs";
+import {
+  checkedRequest,
+  defaultServer,
+  referralsClient,
+  runReferralsCommand,
+  secondsFrom,
+  serverFrom,
+  sharedGuidance,
+  waitForAnswer,
+} from "./referrals-run.mjs";
 import {
   checkValues,
   clearState,
@@ -18,11 +26,8 @@ import {
   saveKey,
   startState,
 } from "./referrals-state.mjs";
-import { openSetupBrowser } from "./setup-authorization.mjs";
 import { readSetupFile, replaceSetupFile, writeSetupFile } from "./setup-files.mjs";
-import { setupAppOrigin } from "./setup-progress.mjs";
 
-const defaultServer = "https://app.commish.sh";
 export const addHelp = () => ({
   version: 1,
   status: "help",
@@ -73,6 +78,7 @@ export const addHelp = () => ({
 });
 
 const guidance = {
+  ...sharedGuidance,
   project_not_found: "There’s no package.json here. Run this in your app’s folder.",
   invalid_package_json: "This folder’s package.json can’t be read.",
   unsupported_framework:
@@ -96,8 +102,6 @@ const guidance = {
     "Git tracks .env.local, so your key could be committed. Stop tracking it with “git rm --cached .env.local”, then run this again.",
   live_key_found: ({ file }) =>
     `COMMISH_REFERRALS_KEY in ${file} is a Live key. This command only works in Test, so it changed nothing.`,
-  invalid_saved_key:
-    "COMMISH_REFERRALS_KEY in .env.local isn’t a Test key from this command. Remove that line, then run this again.",
   env_value_shadowed: ({ name, file }) =>
     `${file.replace(/^y/, "Y")} sets another ${name}, and your app would use that one. Take it out there, then run this again.`,
   env_value_conflict: ({ name, file }) =>
@@ -109,81 +113,20 @@ const guidance = {
   invalid_package: "--package needs the path of a .tgz file.",
   setup_conflict:
     "This project was connected under another name. Run this again with --name and that name.",
-  approval_pending:
-    "Nobody has approved this in the browser yet. Run this again to go on with the same link.",
-  invalid_response: "Commish answered with something this command can’t use. Run this again.",
-  setup_denied: "The request was refused in the browser. Run this again to start over.",
-  setup_expired: "The link wasn’t used within an hour. Run this again for a new one.",
   install_failed: ({ run }) =>
     `@commish/sdk couldn’t be added. Run “${run}” to see why, then run this again.`,
-  setup_file_conflict: "A file changed while this was running. Run this again to go on.",
-  setup_state_not_ignored:
-    "Git doesn’t ignore .commish/. Add it to .gitignore, then run this again.",
-  setup_state_tracked: "Git tracks .commish/, which holds private keys. Stop tracking it first.",
   invalid_setup_progress:
     ".commish/referrals/setup.json can’t be read. Delete it, then run this again.",
-  service_unavailable: "Commish didn’t answer. Run this again to go on where it stopped.",
-  rate_limited: "Too many requests. Wait a minute, then run this again.",
-  interrupted: "Stopped. Run this again to go on where it stopped.",
   invalid_arguments: "See “commish add referrals --help”.",
 };
-const guide = (code, detail) => {
-  const text = guidance[code];
-  return typeof text === "function" ? text(detail) : text;
-};
-const resumable = new Set([
-  "approval_pending",
-  "setup_expired",
-  "service_unavailable",
-  "rate_limited",
-]);
-
-/** A server's words end up on a terminal, so nothing in them may steer it. */
-function plain(value) {
-  if (typeof value === "string")
-    return stripVTControlCharacters(value).replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, "");
-  if (Array.isArray(value)) return value.map(plain);
-  if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, plain(item)]));
-  return value;
-}
-export function referralsClient(server, key, { fetcher, signal } = {}) {
-  return async (method, path, body) => {
-    const answer = await requestJson(
-      `${server}${path}`,
-      {
-        method,
-        signal,
-        headers: {
-          authorization: `Bearer ${key}`,
-          accept: "application/json",
-          ...(body ? { "content-type": "application/json" } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      },
-      fetcher,
-    );
-    return plain(answer.body.data);
-  };
-}
 function checkedSetup(value) {
-  if (
-    !/^rsr_[a-f0-9]{32}$/.test(value?.requestId ?? "") ||
-    !/^[0-9A-F]{4}-[0-9A-F]{4}$/.test(value.pairingCode ?? "") ||
-    !Number.isFinite(Date.parse(value.expiresAt)) ||
-    value.mode !== "test" ||
-    !["pending", "approved", "denied", "expired"].includes(value.status)
-  )
-    fail("invalid_response");
-  return value;
+  if (value?.mode !== "test") fail("invalid_response");
+  return checkedRequest(value, "rsr");
 }
-const temporary = (error) =>
-  error instanceof CliError &&
-  (error.message === "service_unavailable" || error.detail.retryable === true);
 
 /** Asks for this project once, however often it is run, and waits for the answer. */
 async function connect(root, options) {
-  const { server, projectName, until, open, notify, signal, sleep, fetcher } = options;
+  const { server, projectName, notify, signal, fetcher } = options;
   const saved = savedKey(root);
   checkValues(root, server, defaultServer);
   let state = readState(root);
@@ -213,30 +156,10 @@ async function connect(root, options) {
   refused();
   if (setup.status === "pending") {
     const approvalUrl = `${server}/cli/referrals/${setup.requestId}`;
-    notify({
-      status: "authorization_required",
-      approvalUrl,
-      pairingCode: setup.pairingCode,
-      requestExpiresAt: setup.expiresAt,
+    setup = await waitForAnswer(setup, approvalUrl, {
+      ...options,
+      read: async () => checkedSetup(await client("GET", "/api/cli/referrals")),
     });
-    const done = open(approvalUrl);
-    try {
-      const pause = (ms) =>
-        sleep(Math.max(0, Math.min(ms, Math.min(until, Date.parse(setup.expiresAt)) - Date.now())));
-      while (setup.status === "pending") {
-        await pause(2000);
-        if (Date.now() >= Date.parse(setup.expiresAt)) fail("setup_expired");
-        try {
-          setup = checkedSetup(await client("GET", "/api/cli/referrals"));
-        } catch (error) {
-          if (!temporary(error)) throw error;
-          await pause((error.detail.retryAfter ?? 5) * 1000);
-        }
-        if (setup.status === "pending" && Date.now() >= until) fail("approval_pending");
-      }
-    } finally {
-      done();
-    }
     refused();
   }
   notify({ status: "approved", projectName: setup.projectName });
@@ -533,21 +456,14 @@ function optionsFrom(args) {
   if (positionals.join() !== "referrals") fail("invalid_arguments");
   const spec = values.package === undefined ? null : resolve(values.package);
   if (spec && !(spec.endsWith(".tgz") && existsSync(spec))) fail("invalid_package");
-  let server;
-  try {
-    server = setupAppOrigin((values["api-url"] ?? defaultServer).replace(/\/api\/v1\/?$/, ""));
-  } catch {
-    fail("invalid_api_url");
-  }
+  const server = serverFrom(values["api-url"] ?? defaultServer);
   const [appUrl, stripeUrl] = [values["app-url"], values["stripe-url"]].map((value) =>
     value === undefined ? undefined : (localOrigin(value) ?? fail("invalid_app_url")),
   );
-  const wait = values.wait ?? "3600";
-  if (!/^\d{1,5}$/.test(wait)) fail("invalid_arguments");
   return {
     appUrl,
     stripeUrl,
-    waitSeconds: Number(wait),
+    waitSeconds: secondsFrom(values.wait),
     name: values.name,
     plan: values.plan === true,
     noOpen: values["no-open"] === true,
@@ -558,80 +474,17 @@ function optionsFrom(args) {
   };
 }
 
-export async function runAddCommand(
-  args,
-  {
-    root = process.cwd(),
-    stdin = process.stdin,
-    stdout = process.stdout,
-    out = (value) => console.log(value),
-    diagnostic = (value) => console.error(value),
-    signals = process,
-    env = process.env,
-    openBrowser = openSetupBrowser,
-    fetcher,
-    launch,
-    tools,
-  } = {},
-) {
-  const controller = new AbortController();
-  const { signal } = controller;
-  const stopNow = () => controller.abort();
-  const json = args.includes("--json");
-  const look = lookFor(json ? null : stdout, env);
-  const finish = ({ edits, ...result }) =>
-    out(json ? JSON.stringify(result) : resultText({ ...result, edits }, look).join("\n"));
-  // once: a second signal is no longer intercepted and ends the process immediately.
-  signals.once("SIGINT", stopNow);
-  signals.once("SIGTERM", stopNow);
-  try {
-    const options = optionsFrom(args);
-    if (options.help) {
-      finish(addHelp());
-      return 0;
-    }
-    const interactive =
-      !json && !options.noOpen && !options.nonInteractive && look.terminal && stdin.isTTY === true;
-    const text = terminalText(look, { interactive });
-    let spaced = false;
-    const result = await addReferrals(root, options, {
-      signal,
-      fetcher,
-      launch,
-      tools,
-      sleep: (ms) =>
-        delay(ms, undefined, { signal }).catch(() => {
-          fail("interrupted");
-        }),
-      notify: ({ edit, ...event }) => {
-        if (json) return diagnostic(JSON.stringify(event));
-        const lines = text({ ...event, edit });
-        // Parts that ask for room around them share one empty line.
-        if (spaced && lines[0] === "") lines.shift();
-        if (!lines.length) return;
-        spaced = lines.at(-1) === "";
-        out(lines.join("\n"));
-      },
-      // Enter opens the page. The terminal keeps waiting either way.
-      open: (url) => {
-        if (!interactive) return () => {};
-        const entered = () => void openBrowser(url);
-        stdin.on("data", entered);
-        return () => {
-          stdin.removeListener("data", entered);
-          stdin.pause();
-        };
-      },
-    });
-    finish(result);
-    return result.status === "waiting" ? 2 : 0;
-  } catch (error) {
-    const receipt = errorReceipt(signal.aborted ? new CliError("interrupted") : error);
-    finish({ ...receipt, guidance: guide(receipt.code, receipt) });
-    if (receipt.code === "interrupted") return 130;
-    return resumable.has(receipt.code) || receipt.retryable ? 2 : 1;
-  } finally {
-    signals.removeListener("SIGINT", stopNow);
-    signals.removeListener("SIGTERM", stopNow);
-  }
-}
+/** The command as the terminal runs it. Tests give it other tools and streams. */
+export const runAddCommand = (args, io) =>
+  runReferralsCommand(
+    args,
+    {
+      help: addHelp,
+      optionsFrom,
+      run: addReferrals,
+      eventText: terminalText,
+      resultText,
+      guidance,
+    },
+    io,
+  );
