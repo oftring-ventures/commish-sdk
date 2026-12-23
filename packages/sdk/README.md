@@ -1,6 +1,6 @@
 # @commish/sdk
 
-Commish's SDK for Node 22 or later connects creator referrals to purchases, commissions and
+Commish's SDK for Node 22 or later connects partner referrals to purchases, commissions and
 webhooks. It supports permanent TEST and LIVE environments and includes a CLI for
 setup and API operations. The SDK ships ESM JavaScript and TypeScript declarations
 with no production dependencies. It is MIT licensed. The CLI runs on macOS, Linux
@@ -69,7 +69,7 @@ founder, platform operator or a maintainer's release-acceptance process.
 | Manage resources through `commish auth login` | Separate browser-approved management grant; integration keys cannot authorize management. Interactive reads last up to one hour and writes up to ten minutes. |
 | Finish installing and testing in Test | An onboarding grant (`commish auth login --onboarding`): Test only, up to one day, approved once with an authenticator check. It writes without the browser session staying signed in, never sends invitations, and ends on expiry, revocation, a password change, account suspension or loss of manager access. |
 | Run read-only management automation | Explicitly approved read scopes, up to 30 days. It survives sign-out but remains subject to expiry, revocation, account suspension and manager access. |
-| Connect Stripe or accept creator terms/Page publication | The relevant account holder completes provider consent or their own participation/publication choice. CLI approval does not make those choices for them. |
+| Connect Stripe or accept partner terms/Page publication | The relevant account holder completes provider consent or their own participation/publication choice. CLI approval does not make those choices for them. |
 
 Longer-lived management writes exist only in Test, through an onboarding grant. No command prompts on the
 terminal: a missing input fails before any request with an error that names it.
@@ -110,16 +110,16 @@ commish test rehearsal --program prg_123456789012 \
 
 It creates the approving owner's or admin's own Test partnership on an active
 program and returns `referralUrl`; running it again returns the same
-partnership. The owner needs no creator role and no handle: for an owner who is
-not a creator, the server prepares a private test profile with a generated
+partnership. The owner needs no partner role or handle. For an owner who is
+not a partner, the server prepares a private test profile with a generated
 handle. It grants no role, is never public, and is taken over with the handle
-they choose if they later become a creator. An owner who already is a creator
-rehearses as their own profile; if they have none yet, pass `--handle`.
+they choose if they later become a partner. Owners who are already partners
+use their own profile. If they have none yet, pass `--handle`.
 When a person has to act it exits 2 with `status: "action_required"`:
-`creator_handle_required` asks for a handle (a creator without a profile),
+`creator_handle_required` asks for a handle (a partner without a profile),
 `creator_handle_unavailable` asks for another one (it is taken or reserved),
-`creator_role_required` names the page where an account with a creator profile
-but no creator role adds the role, and `program_not_active` means the offer has
+`creator_role_required` names the page where an account with a partner profile
+but no partner role adds the role, and `program_not_active` means the offer has
 to be activated first. Opening the link and buying in Test remains the proof;
 the command only removes the dashboard step.
 
@@ -157,7 +157,7 @@ for every project.
   link to `AGENTS.md`; naming the file in a sentence does not load it.
 
 Both texts are cut from the `commish init` playbook of the CLI that writes them;
-when Creator Pages are installed the section also carries the copyable block of
+when Partner Pages are installed the section also carries the copyable block of
 the [Pages agent guide](https://github.com/oftring-ventures/commish-sdk/blob/v0.11.0/packages/next/guides/agents.md).
 Rerun the command with `--write` after upgrading. `--remove` plans, and with
 `--write` performs, the removal of the section and the skill; it works in any
@@ -353,8 +353,8 @@ existing Commish program-management and terms workflow.
 
 ## Invite, activate and diagnose
 
-Run on your server; the separate creator follows the returned claim URL and
-accepts through Commish's hosted UI. Preserve the logical invitation key for
+Run this on your server. The invited partner follows the returned claim URL
+and accepts through Commish. Preserve the logical invitation key for
 retries. An invitation is not activation or payout readiness.
 
 ```ts
@@ -362,7 +362,7 @@ const invitation = await commish.invitations.create(
   { programId: process.env.COMMISH_PROGRAM_ID!, email: "creator@example.com" },
   { idempotencyKey: "pilot-invitation-1" },
 );
-// Present invitation.data.claimUrl only to the intended creator.
+// Present invitation.data.claimUrl only to the intended partner.
 const program = await commish.programs.retrieve(
   process.env.COMMISH_PROGRAM_ID!,
 );
@@ -436,7 +436,7 @@ program term and custom commission offer. Null means no recorded acceptance.
 `returnWindowDays` is the days a buyer may return a purchase (0 to 180); it is
 optional in the type because a term may not report one. These are
 diagnostic facts; existing transaction-time eligibility checks remain authoritative.
-Platform legal acceptance and creator admission are hosted creator responsibilities.
+Partners complete admission and accept the platform terms in Commish.
 
 After a Stripe test Checkout, use its PaymentIntent ID (`pi_...`) as the
 conversion external ID. Provider processing is asynchronous: use bounded
@@ -562,7 +562,7 @@ const purchase = await commish.conversions.create(
   },
   { idempotencyKey: "sale:store-original-transaction-1" },
 );
-// A renewal continues the first sale and keeps its creator and terms.
+// A renewal continues the first sale and keeps its partner and terms.
 await commish.conversions.create(
   {
     externalId: "store-transaction-2",
@@ -696,11 +696,13 @@ Import only public exports: `@commish/sdk` and `@commish/sdk/webhooks` on the
 server, and `@commish/sdk/browser` in the browser. Deep `src`/`dist` imports and
 private Commish contracts, database or domain modules are not supported.
 
-## Optional creator Pages
+<a name="optional-creator-pages"></a>
+
+## Optional partner Pages
 
 Version 0.3.0 adds server-only `commish.pages.resolve({ programId, handle })`.
 It returns a versioned page description using an application-scoped key. Pages
-require configured brand content and the creator's separate publication choice.
+require configured brand content and the partner's separate publication choice.
 See the [Next Pages guide](https://github.com/oftring-ventures/commish-sdk/blob/v0.11.0/packages/next/guides/pages.md)
 for rendering, routing and visitor consent. Existing referral integrations do not
 need to adopt Pages; versions before 0.3.0 do not include it.
@@ -847,7 +849,7 @@ amount may be paid at the next payout or wait. Lists page with `--cursor`, or
 `auth login` again.
 
 `manage destinations.set_primary` makes a verified website of an application
-its primary referral destination, the one a creator's link opens. It needs
+its primary referral destination, the one a partner's link opens. It needs
 `destinations.write`, which setup's onboarding access already holds. Take the
 website's `org_` id from `manage destinations.list`:
 

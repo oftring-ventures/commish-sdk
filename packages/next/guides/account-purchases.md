@@ -1,6 +1,6 @@
 # Purchases outside the browser
 
-Use this when a buyer follows a creator's link on the web but pays somewhere the
+Use this when a buyer follows a partner's link on the web but pays somewhere the
 browser's referral cannot follow: a native in-app purchase through an app store,
 or a checkout on another device. The referral travels with the buyer's account
 instead. Your server claims it for your customer when the buyer verifies an
@@ -16,7 +16,7 @@ this package; the HTTP equivalents are in the OpenAPI document under
 
 ## 1. Capture as today
 
-Creator links go to your verified website, and the capture route stores the
+Partner links go to your verified website, and the capture route stores the
 referral (`atr_…`) in an HttpOnly cookie. Nothing changes here. A link cannot
 reach an installed app directly: make the buyer an account holder on the web
 before the purchase.
@@ -85,7 +85,7 @@ to count only that offer's referrals.
   a restore or a repeated notification replays the same sale.
 - For a renewal, use the renewal's own transaction ID and add
   `originConversionId: sale.data.id`, the first sale's ID. The renewal keeps that
-  sale's creator, offer and accepted terms, and the offer's recurring limits
+  sale's partner, offer and accepted terms, and the offer's recurring limits
   count it: an upfront-only offer earns nothing on a renewal.
 - Report only US-dollar sales, and only purchases the customer made themselves,
   not a family-shared copy.
@@ -159,7 +159,7 @@ install referrer.
 
 ## Verify in TEST
 
-With TEST keys and a TEST creator link: capture, verify an account and claim,
+With TEST keys and a TEST partner link, capture, verify an account and claim,
 report a sale and see one commission, replay the sale and the claim, report a
 renewal with `originConversionId`, record a refund and reverse it, and report a
 sale for a customer with no claim to see `no_eligible_referral`.
