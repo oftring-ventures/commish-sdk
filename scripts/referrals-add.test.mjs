@@ -334,16 +334,16 @@ test("a value the app would read instead stops before anyone is asked", async (t
 
   // The same value twice is fine, and so is an address that .env.local overrules.
   const same = { [first]: `${name}=${mine}\n`, ".env.local": `${name}=${mine}\n` };
-  assert.equal((await run({ ...same, ".env": elsewhere }))[0], 0);
+  assert.equal((await run({ ...same, ".env": elsewhere }))[0], added);
 });
 
 test("a package that was named is installed, also over one that is there", async (t) => {
   const app = referralsApp(t, { files: { "own.tgz": "" } });
   const server = await serve(t);
   const { launch, runs } = fakeInstaller(app);
-  assert.equal((await add(app, server, [], { launch })).code, 0);
+  assert.equal((await add(app, server, [], { launch })).code, added);
   const named = ["--package", join(app.root, "own.tgz")];
-  assert.equal((await add(app, server, named, { launch })).code, 0);
+  assert.equal((await add(app, server, named, { launch })).code, added);
   assert.deepEqual(
     runs.map((run) => run.at(-1)),
     [runs[0].at(-1), named[1]],

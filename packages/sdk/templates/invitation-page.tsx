@@ -32,7 +32,11 @@ async function Invitation({ params }: { params: Promise<{ code: string }> }) {
   // Works before the page’s own scripts have loaded too: the form remembers the link, then goes to sign-up.
   const join = `/i/${encodeURIComponent(code)}/join`;
   return (
-    <div className={styles.invite} data-referrals={referrals.mode ?? "off"}>
+    <div
+      className={styles.invite}
+      data-referrals={referrals.mode ?? "off"}
+      data-project={referrals.project}
+    >
       {found ? (
         <div className={styles.stack} aria-hidden="true">
           <div className={styles.sheet} />

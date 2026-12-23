@@ -31,13 +31,16 @@ const listen = async (t, handler) => {
   return `http://localhost:${server.address().port}`;
 };
 /** The developer's app, as far as the command can see it from outside. */
-async function runningApp(t) {
-  const app = { mode: "test", status: 200, signUp: 200, agents: new Set() };
+async function runningApp(t, keyOf = () => null) {
+  const app = { mode: "test", status: 200, signUp: 200, agents: new Set(), keyOf };
   app.url = await listen(t, (request, response) => {
     app.agents.add(request.headers["user-agent"]);
     const signUp = request.url === "/api/auth/ok";
     response.writeHead(signUp ? app.signUp : app.status, { location: "/login" });
-    response.end(app.mode && !signUp ? `<div data-referrals="${app.mode}"></div>` : "");
+    const key = app.keyOf();
+    const project = key && createReferrals({ key }).project;
+    const marks = `data-referrals="${app.mode}"${project ? ` data-project="${project}"` : ""}`;
+    response.end(app.mode && !signUp ? `<div ${marks}></div>` : "");
   });
   return app;
 }
@@ -48,13 +51,18 @@ async function stripeAccount(t) {
     account.requests.push(`${request.method} ${request.url} ${text}`);
     account.key = request.headers.authorization;
     if (account.refuse) return response.writeHead(403).end("{}");
-    const id = /^\/v1\/subscriptions\/(\w+)$/.exec(request.url)?.[1];
+    const { pathname, searchParams } = new URL(request.url, "http://stripe");
+    const id = /^\/v1\/subscriptions\/(\w+)$/.exec(pathname)?.[1];
     const found = account.subscriptions.find((item) => item.id === id);
     if (found) {
       found.status = "active";
       account.onEnd?.(found);
     }
-    response.end(JSON.stringify(found ?? { data: account.subscriptions }));
+    const status = searchParams.get("status");
+    const all = account.subscriptions.filter((item) => item.status === status);
+    const from = all.findIndex((item) => item.id === searchParams.get("starting_after")) + 1;
+    const to = from + Number(searchParams.get("limit"));
+    response.end(JSON.stringify(found ?? { data: all.slice(from, to), has_more: to < all.length }));
   });
   return account;
 }
@@ -136,7 +144,7 @@ test("the first referral is followed from the link to the reward", {
   });
   const server = await startReferralsServer();
   t.after(server.close);
-  const app = await runningApp(t);
+  const app = await runningApp(t, () => [...server.state.keys][0]);
   const stripe = await stripeAccount(t);
   const report = async (path, body) => {
     const [key] = server.state.keys;
@@ -254,7 +262,7 @@ async function working(t) {
   const server = await startReferralsServer();
   t.after(server.close);
   server.state.checks = 1;
-  const app = await runningApp(t);
+  const app = await runningApp(t, () => [...server.state.keys][0]);
   const stripe = await stripeAccount(t);
   const report = async (path, body) => {
     const [key] = server.state.keys;
@@ -396,6 +404,44 @@ test("an app that isn’t ready is told apart from one that isn’t running", as
   const steps = await closed.look();
   assert.deepEqual([steps.links.reason, steps.links.detail], ["app_not_running", "pnpm dev"]);
   assert.equal(steps.payments.status, "waiting");
+});
+
+test("another app with referrals isn’t taken for this one", async (t) => {
+  const [mine, other] = ["m", "o"].map((letter) => `cm_test_rk_${letter.repeat(43)}`);
+  const { app, look } = await looking(t, {
+    tools: none,
+    files: env(`COMMISH_REFERRALS_KEY=${mine}\n`),
+  });
+  app.keyOf = () => other;
+  const { links, signups } = await look();
+  assert.equal(links.reason, "not_connected");
+  assert.match(links.tip, /If another app is running there, stop it/);
+  assert.equal(signups.status, "waiting");
+  app.keyOf = () => mine;
+  assert.equal((await look()).links.status, "done");
+
+  // The mark says nothing about the key, and a site in Live has none.
+  const { project } = createReferrals({ key: mine });
+  assert.match(project, /^[0-9a-f]{12}$/);
+  assert(!mine.includes(project));
+  assert.equal(createReferrals({ key: mine.replace("test", "live") }).project, null);
+  assert.equal(createReferrals({ key: "" }).project, null);
+});
+
+test("the app is looked for at the port of the script that starts it", async (t) => {
+  const app = await runningApp(t);
+  const { port } = new URL(app.url);
+  const project = referralsApp(t);
+  const manifest = JSON.parse(project.read("package.json"));
+  for (const scripts of [
+    { dev: `next dev -p ${port}` },
+    { "dev:web": `PORT=${port} next dev` },
+    { develop: `node server.js --port=${port}` },
+  ]) {
+    project.write("package.json", JSON.stringify({ ...manifest, scripts }));
+    const checks = createChecks(project.root, { code: "theo", signal, tools: none });
+    assert.equal((await checks.look(false)).appUrl, app.url, JSON.stringify(scripts));
+  }
 });
 
 test("each thing between Stripe and the app has its own fix", async (t) => {
@@ -643,4 +689,18 @@ test("only this computer’s addresses are opened, and an app’s own script sta
   assert.equal(start({ dev: "next dev" }), "pnpm dev");
   assert.equal(start({ "dev:web": "next dev -p 4000" }, "npm"), "npm run dev:web");
   assert.equal(start({ build: "next build" }, "bun"), "bunx next dev");
+});
+
+test("a friend’s subscription is found behind many others", async (t) => {
+  const project = referralsApp(t, { files: env("STRIPE_SECRET_KEY=sk_test_fixture000\n") });
+  const stripe = await stripeAccount(t);
+  const others = (status) =>
+    Array.from({ length: 230 }, (_, i) => trialing(`${status}${i}`, { status }));
+  const end = () => endTrial({ root: project.root, friendId: "f1", stripeUrl: stripe.url, signal });
+  stripe.subscriptions = [...others("trialing"), ...others("active")];
+  assert.equal(await end(), "not_found");
+  assert.equal(stripe.requests.length, 6);
+  stripe.subscriptions.push(trialing("f1"));
+  assert.equal(await end(), "ended");
+  assert.equal(await end(), "active");
 });

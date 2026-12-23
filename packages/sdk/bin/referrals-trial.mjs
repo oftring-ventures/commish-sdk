@@ -54,15 +54,20 @@ export async function endTrial({ root, friendId, stripeUrl = "https://api.stripe
   };
   try {
     const find = async (status) => {
-      const list = await ask(`?status=${status}&limit=100`);
-      if (list.refused) return list;
-      return list.data?.find(
-        (item) =>
-          item.livemode === false &&
-          item.status === status &&
-          item.metadata?.commish_friend === friendId &&
-          /^sub_[A-Za-z0-9_]+$/.test(item.id),
-      );
+      for (let after = ""; ; ) {
+        const list = await ask(`?status=${status}&limit=100${after}`);
+        if (list.refused) return list;
+        const own = list.data?.find(
+          (item) =>
+            item.livemode === false &&
+            item.status === status &&
+            item.metadata?.commish_friend === friendId &&
+            /^sub_[A-Za-z0-9_]+$/.test(item.id),
+        );
+        const last = list.data?.at(-1)?.id;
+        if (own || !list.has_more || !last) return own;
+        after = `&starting_after=${encodeURIComponent(last)}`;
+      }
     };
     const own = await find("trialing");
     if (own?.refused) return "refused";

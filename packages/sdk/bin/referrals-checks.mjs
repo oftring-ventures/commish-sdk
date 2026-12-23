@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
+import { createReferrals } from "../dist/referrals.js";
 import { planReferrals, readEnvironment, readProject } from "./referrals-project.mjs";
+import { keyName } from "./referrals-state.mjs";
 
 /** What the app's own pages recognise, so a check is never counted as a visit. */
 const agent = "commish-setup";
@@ -53,7 +55,7 @@ export const systemTools = { onPath, runTool };
 
 /** The addresses this app could be at, the likeliest first. */
 function candidates({ manifest }, environment) {
-  const script = String(manifest.scripts?.dev ?? "");
+  const script = String(manifest.scripts?.[startScript(manifest)] ?? "");
   const port =
     /(?:\s-p|--port)[\s=]*(\d{2,5})\b/.exec(script)?.[1] ??
     /\bPORT=(\d{2,5})\b/.exec(script)?.[1] ??
@@ -63,8 +65,8 @@ function candidates({ manifest }, environment) {
   );
 }
 
-/** What starts this app: its own script, whatever it is called. */
-export function startCommand({ manifest, manager }) {
+/** The name of the app's own script that starts it, if there is one. */
+function startScript(manifest) {
   const scripts = Object.entries(manifest.scripts ?? {}).filter(
     ([name, run]) => typeof run === "string" && !/\s/.test(name),
   );
@@ -73,6 +75,11 @@ export function startCommand({ manifest, manager }) {
     scripts.find(([, run]) => /\bnext\s+dev\b/.test(run)) ??
     scripts.find(([name]) => /^(?:develop|start|serve)\b/.test(name)) ??
     [];
+  return script;
+}
+/** What starts this app: its own script, whatever it is called. */
+export function startCommand({ manifest, manager }) {
+  const script = startScript(manifest);
   if (script) return `${{ npm: "npm run", bun: "bun run" }[manager] ?? manager} ${script}`;
   return `${{ npm: "npx", pnpm: "pnpm exec", bun: "bunx" }[manager] ?? manager} next dev`;
 }
@@ -125,7 +132,14 @@ export function createChecks(
         text += decoder.decode(chunk, { stream: true });
         if (text.length > 2_097_152) break;
       }
-      return { status: response.status, mode: /data-referrals="([a-z]+)"/.exec(text)?.[1] ?? null };
+      const mode = /data-referrals="([a-z]+)"/.exec(text)?.[1] ?? null;
+      // Another project of theirs can be running, with referrals of its own.
+      const key = environment().get(keyName)?.value;
+      const other =
+        mode === "test" &&
+        key &&
+        !text.includes(`data-project="${createReferrals({ key }).project}"`);
+      return { status: response.status, mode: other ? null : mode };
     } catch {
       return null;
     }
