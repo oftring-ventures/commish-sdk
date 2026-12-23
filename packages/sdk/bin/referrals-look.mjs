@@ -55,6 +55,10 @@ export function wrap(text, look, indent = "") {
   return [...lines, indent + line];
 }
 
+/** Every option of a command, with what it does below it. */
+export const explained = ({ flags, meanings }) =>
+  flags.flatMap((flag) => [`  ${flag}`, `      ${meanings[flag.split(" ")[0]]}`]);
+
 /** “● Test keys    .env.local”, with the file below when it doesn't fit beside. */
 export function item(look, index, sign, title, file) {
   const start = `  ${look.tone(stepTones[index], sign)} ${title}`;

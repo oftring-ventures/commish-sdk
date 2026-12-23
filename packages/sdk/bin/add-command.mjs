@@ -6,7 +6,7 @@ import { argumentsFor, CliError, fail } from "./cli-http.mjs";
 import { localOrigin } from "./referrals-checks.mjs";
 import { changedLines } from "./referrals-edits.mjs";
 import { followReferral } from "./referrals-follow.mjs";
-import { change, item, mark, wrap } from "./referrals-look.mjs";
+import { change, explained, item, mark, wrap } from "./referrals-look.mjs";
 import { foundIn, planReferrals, readProject } from "./referrals-project.mjs";
 import {
   checkedRequest,
@@ -46,12 +46,26 @@ export const addHelp = () => ({
     "--json",
     "--non-interactive",
   ],
+  meanings: {
+    "--plan": "Shows every change first, and changes nothing.",
+    "--name": "The name your customers know, if it isn’t the one this finds.",
+    "--no-open": "Prints the page to open, and opens nothing itself.",
+    "--app-url": "Where your app runs on this computer, if this doesn’t find it.",
+    "--wait": "How long to stay, in seconds. An hour if you leave it out.",
+    "--package": "A copy of @commish/sdk on this computer, not the one on npm.",
+    "--api-url": "Another address for Commish.",
+    "--stripe-url": "A stand-in for Stripe, for tests.",
+    "--json": "Progress as JSON lines, and one receipt at the end.",
+    "--non-interactive": "Asks for no key press. A person still opens the page.",
+  },
   interpretation:
-    "Nothing in your code changes before a person approves in the browser. Then it stays until the first reward is earned, for up to an hour or --wait, counted from the start: it checks each of the five things, says how to fix what is missing, and skips the waiting in Test. Rewards in months and dollars are given in Stripe; for any other kind it asks you to write giveReward and rewardGiven in lib/referrals. To see whether Stripe’s events arrive it has Stripe’s own command-line tool create up to three test customers. The free month is ended with your project’s own Stripe test key, from this computer. In your app, each payment of a friend is reported to Commish: the friend’s ID in your app, the payment’s ID, the time, the amount, the currency, how much went back later, and whether the card was one of the customer who shared, and never a name, an email address, a card or a Stripe key. Rerun the same command to go on where it stopped. With --json, progress goes to stderr as JSON lines and one receipt goes to stdout. The key stays in .env.local and .commish/, and is never printed.",
+    "Nothing in your code changes before a person approves in the browser. Then it stays until the first reward is earned, for up to an hour or --wait, counted from the start: it checks each of the five things, says how to fix what is missing, and skips the waiting in Test. Rewards in months and dollars are given in Stripe; for any other kind it asks you to write giveReward and rewardGiven in lib/referrals. To see whether Stripe’s events arrive it has Stripe’s own command-line tool create up to three test customers. The free month is ended with your project’s own Stripe test key, from this computer. In your app, each payment of a friend is reported to Commish: the friend’s ID in your app, the payment’s ID, the time, the amount, the currency, how much went back later, and whether the card was one of the customer who shared, and never a name, an email address, a card or a Stripe key. Rerun the same command to go on where it stopped. With --json, progress goes to stderr as JSON lines and one receipt goes to stdout. The widget calls each friend “A friend” until friendNames in lib/referrals gives it their names. The key stays in .env.local, as COMMISH_REFERRALS_KEY, and in .commish/. It is never printed.",
   progressEvents: [
     "plan",
+    "key_revoked",
     "authorization_required",
     "approved",
+    "reward",
     "installing",
     "change",
     "step_added",
@@ -107,8 +121,8 @@ const guidance = {
     `${file.replace(/^y/, "Y")} sets another ${name}, and your app would use that one. Take it out there, then run this again.`,
   env_value_conflict: ({ name, file }) =>
     `${file} already has another ${name}. Remove that line, then run this again.`,
-  invalid_api_key:
-    "Commish no longer knows this project’s key. Remove COMMISH_REFERRALS_KEY from .env.local, then run this again.",
+  invalid_referral_key:
+    "This project’s Test key was revoked in Commish. Run this again to connect it again.",
   invalid_app_url: "--app-url needs an address on this computer, such as http://localhost:3000.",
   invalid_name: "A name needs 1 to 60 characters.",
   invalid_package: "--package needs the path of a .tgz file.",
@@ -131,7 +145,10 @@ async function connect(root, options) {
   checkValues(root, server, defaultServer);
   let state = readState(root);
   // Another server, or a key put in place by hand, starts from what is there now.
-  if (state && (state.server !== server || (saved && saved !== state.key))) {
+  if (
+    state &&
+    (state.server !== server || (saved && ![state.key, state.replaces].includes(saved)))
+  ) {
     clearState(root);
     state = null;
   }
@@ -139,13 +156,25 @@ async function connect(root, options) {
   let client = referralsClient(server, state.key, { fetcher, signal });
   const ask = async () =>
     checkedSetup(await client("POST", "/api/cli/referrals", { projectName: state.projectName }));
-  let setup = await ask();
-  if (setup.status === "expired" && !saved) {
+  const askAnew = (name) => {
     clearState(root);
-    state = startState(root, { projectName, server });
+    state = startState(root, { projectName: name, server, replaces: saved });
     client = referralsClient(server, state.key, { fetcher, signal });
+    return ask();
+  };
+  let setup;
+  try {
     setup = await ask();
+  } catch (error) {
+    if (error.message !== "invalid_referral_key") throw error;
+    // Someone revoked this project's Test keys. A new one needs their approval again, for
+    // the project it had: another name would be another project.
+    notify({ status: "key_revoked" });
+    setup = await askAnew(state.projectName);
   }
+  // Nobody approved this key in time, so nothing works with it yet, also when it is saved.
+  if (setup.status === "expired")
+    setup = await askAnew(state.replaces ? state.projectName : projectName);
   const refused = () => {
     if (setup.status === "denied") {
       clearState(root);
@@ -244,6 +273,7 @@ export async function addReferrals(root, options, tools) {
       projectName: plan.appName,
       found: foundIn(project),
       steps,
+      installs: hasSdk(root) && !options.named ? null : "@commish/sdk",
       newFiles: plan.files.filter((file) => !file.exists).map(({ path }) => path),
       changes: plan.steps
         .flatMap((step) => step.edits)
@@ -257,11 +287,13 @@ export async function addReferrals(root, options, tools) {
     until,
     projectName: plan.appName,
   });
+  // What the business gives decides which function is the developer's to write.
+  const given = (await client("GET", "/api/v1/referrals"))?.reward;
+  const reward = given?.kind ?? null;
+  if (given) notify({ status: "reward", reward: given });
   saveKey(root, state, defaultServer);
   notify({ status: "step_added", ...steps[0] });
   await install(root, project.manager, options, tools);
-  // What the business gives decides which function is the developer's to write.
-  const reward = (await client("GET", "/api/v1/referrals"))?.reward?.kind ?? null;
   const added = write(root, options.name, reward, notify);
   const missing = added.steps.flatMap((step) =>
     step.missing.map((todo) => ({ step: step.id, ...todo })),
@@ -293,13 +325,19 @@ const stepTitles = {
   payments: "Payments",
 };
 const freeMonths = (n) => (n === 1 ? "free month" : `${n} free months`);
-function gained({ kind, customerAmount: amount, unitName } = {}) {
-  if (kind === "months") return amount === 1 ? "a month" : `${amount} months`;
-  if (kind === "dollars") return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
-  const units = { credits: "credit", gigabytes: "GB", seats: "seat" };
-  const unit = units[kind];
-  if (!unit) return `${amount} ${unitName}`;
-  return `${amount} ${unit}${amount === 1 || kind === "gigabytes" ? "" : "s"}`;
+const units = { credits: "credit", gigabytes: "GB", seats: "seat" };
+/** “a month”, “$10”, “3 exports”: in the words the widget uses, from templates/words.ts. */
+function amountOf({ kind, unitName }, amount) {
+  const cents = kind === "dollars" && !Number.isInteger(amount) ? 2 : 0;
+  const digits = amount.toLocaleString("en-US", { minimumFractionDigits: cents });
+  if (kind === "months") return amount === 1 ? "a month" : `${digits} months`;
+  if (kind === "dollars") return `$${digits}`;
+  const word = (units[kind] ?? unitName ?? "reward")
+    .trim()
+    .replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase());
+  if (!/[a-z]$/.test(word)) return `${digits} ${word}`;
+  if (amount === 1) return `${digits} ${word.replace(/([^s])s$/, "$1")}`;
+  return `${digits} ${word.endsWith("s") ? word : `${word}s`}`;
 }
 /** The same events, for a person. */
 function terminalText(look, { interactive }) {
@@ -329,15 +367,33 @@ function terminalText(look, { interactive }) {
         item(look, i, look.terminal ? "●" : "-", step.title, step.file),
       ),
     ],
+    key_revoked: () => [
+      "",
+      ...wrap(
+        "This project’s Test key was revoked in Commish. This connects it again with a new one.",
+        look,
+      ),
+    ],
     authorization_required: ({ approvalUrl, pairingCode }) => [
       "",
-      "Nothing in your code has changed yet. Sign up to go ahead, in Test.",
+      "Nothing in your code has changed yet. Sign up for Commish to go ahead, in Test.",
       "",
       interactive ? "Press Enter to open this page:" : "Open this page:",
       `  ${look.bold(approvalUrl)}`,
       `It should show ${look.bold(pairingCode)}. Waiting for you there…`,
     ],
     approved: ({ projectName }) => ["", `${projectName} is connected.`, ""],
+    reward: ({ reward }) => {
+      const after = { months: " free", dollars: " off" }[reward.kind] ?? "";
+      const [friend, customer] = [reward.friendAmount, reward.customerAmount].map(
+        (amount) => amountOf(reward, amount) + after,
+      );
+      return [
+        `Each friend gets ${friend}, and the customer gets ${customer}.`,
+        "Change it any time in Commish.",
+        "",
+      ];
+    },
     installing: ({ run }) => [`  ${look.dim(`Running ${run}`)}`],
     change: ({ edit }) => [
       "",
@@ -365,9 +421,12 @@ function terminalText(look, { interactive }) {
     ],
     ready: ({ link, customerName }) => [
       "",
-      `Everything works. Now be the first friend: open ${customerName}’s link in your own app,`,
-      "and sign up with a new account.",
+      ...wrap(
+        `Everything is connected. Now be the first friend of ${customerName}, a made-up customer: open their link in your own app, and sign up with a new account.`,
+        look,
+      ),
       `  ${look.bold(link)}`,
+      "This waits for you, and goes on by itself.",
       "",
     ],
     link_opened: ({ customerName }) => [`  ✓ You opened ${customerName}’s link`],
@@ -377,7 +436,7 @@ function terminalText(look, { interactive }) {
         : [
             "  ✓ You signed up",
             "",
-            "Next, start a subscription in your app, with Stripe’s test card:",
+            "Next, start a subscription with that new account. Use Stripe’s test card:",
             `  ${look.bold("4242 4242 4242 4242")}, any later date and any three digits`,
             "",
           ],
@@ -412,13 +471,16 @@ function resultText(result, look) {
       "",
       ...wrap(result.adds, look),
       "",
-      ...result.flags.map((flag) => `  ${flag}`),
+      ...explained(result),
       "",
       ...wrap(result.interpretation, look),
     ];
   if (result.status === "plan")
     return [
       "",
+      ...(result.installs
+        ? [`It installs ${result.installs} too, in package.json and your lockfile.`, ""]
+        : []),
       ...(result.newFiles.length
         ? ["New files, yours to change:", ...result.newFiles.map((path) => `  ${path}`), ""]
         : []),
@@ -439,9 +501,12 @@ function resultText(result, look) {
   if (result.status === "error") return ["", ...wrap(result.guidance ?? result.code, look)];
   if (result.status === "earned")
     return [
-      `  ✓ ${result.customerName} earned ${gained(result.reward)}`,
+      `  ✓ ${result.customerName} earned ${amountOf(result.reward, result.reward.customerAmount)}`,
       "",
-      `Referrals work in ${result.projectName}, from the link to the reward.`,
+      `Referrals work in ${result.projectName}, from the link to the reward. This was Test:`,
+      "customers get links once you go Live. When you’re ready for that, commit what was",
+      "added and run:",
+      `  ${look.bold("npx commish@latest keys --live")}`,
     ];
   return ["", "Stopped waiting. Run this again to go on where it stopped."];
 }

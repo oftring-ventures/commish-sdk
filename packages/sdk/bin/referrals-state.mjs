@@ -15,6 +15,15 @@ const stop = (code, detail) => {
 // Holds the Test key. Named so that “vercel --prod” leaves it out of what it uploads.
 export const stateFile = ".commish/referrals/.env.setup.local";
 const envFile = ".env.local";
+/**
+ * What a private file holds, as one variable. People and agents list the names in files
+ * called .env and hide what follows “=”, and here that has to hide the key too.
+ */
+export const stateText = (state) => `COMMISH_SETUP=${JSON.stringify(state)}\n`;
+export function stateFrom(text) {
+  if (!text.startsWith("COMMISH_SETUP=")) throw new Error("not_a_state_file");
+  return JSON.parse(text.slice("COMMISH_SETUP=".length));
+}
 export const keyName = "COMMISH_REFERRALS_KEY";
 export const urlName = "COMMISH_API_URL";
 const testKey = /^cm_test_rk_[A-Za-z0-9_-]{43}$/;
@@ -73,12 +82,13 @@ export function readState(root) {
     throw error;
   }
   try {
-    const state = JSON.parse(text);
+    const state = stateFrom(text);
     if (
       state.version === 1 &&
       testKey.test(state.key) &&
       typeof state.projectName === "string" &&
-      typeof state.server === "string"
+      typeof state.server === "string" &&
+      (state.replaces === undefined || testKey.test(state.replaces))
     )
       return state;
   } catch {
@@ -86,16 +96,19 @@ export function readState(root) {
   }
   stop("invalid_setup_progress");
 }
-export function startState(root, { projectName, server }) {
+/** `replaces` is a key of this project that Commish ended. It stays saved until the new one works. */
+export function startState(root, { projectName, server, replaces }) {
   protectPrivateState(root);
   const state = {
     version: 1,
-    key: savedKey(root) ?? `cm_test_rk_${randomBytes(32).toString("base64url")}`,
+    key:
+      (replaces ? null : savedKey(root)) ?? `cm_test_rk_${randomBytes(32).toString("base64url")}`,
     projectName,
     server,
+    ...(replaces ? { replaces } : {}),
   };
   try {
-    writeSetupFile(root, stateFile, `${JSON.stringify(state)}\n`, { privateFile: true });
+    writeSetupFile(root, stateFile, stateText(state), { privateFile: true });
     return state;
   } catch (error) {
     // Another run got there first: both go on with its key.
@@ -105,10 +118,15 @@ export function startState(root, { projectName, server }) {
 }
 export const clearState = (root) => removeSetupFile(root, stateFile);
 
-/** The file's text with one more value. An empty one is filled in; others stay. */
-function withValue(text, name, value) {
+/** The file's text with one more value. An empty one is filled in, `replaces` is replaced; others stay. */
+function withValue(text, name, value, replaces) {
   const current = parseEnvironment(text).get(name);
   if (current === value) return text;
+  if (current && current === replaces)
+    return text.replace(
+      new RegExp(`^([ \\t]*(?:export[ \\t]+)?${name}[ \\t]*=[ \\t]*["']?)${replaces}`, "gm"),
+      (_, start) => `${start}${value}`,
+    );
   if (current) stop("env_value_conflict", { name, file: envFile });
   const empty = new RegExp(`^([ \\t]*(?:export[ \\t]+)?${name}[ \\t]*=).*$`, "m");
   if (empty.test(text)) return text.replace(empty, (_, start) => `${start}${value}`);
@@ -116,9 +134,9 @@ function withValue(text, name, value) {
   return `${text}${text && !text.endsWith("\n") ? eol : ""}${name}=${value}${eol}`;
 }
 /** Saves the key where Next.js reads it. Answers whether anything changed. */
-export function saveKey(root, { key, server }, defaultServer) {
+export function saveKey(root, { key, server, replaces }, defaultServer) {
   const before = readEnv(root);
-  let after = withValue(before ?? "", keyName, key);
+  let after = withValue(before ?? "", keyName, key, replaces);
   if (server !== defaultServer) after = withValue(after, urlName, `${server}/api/v1`);
   if (after === before) return false;
   if (before === null) writeSetupFile(root, envFile, after, { privateFile: true });

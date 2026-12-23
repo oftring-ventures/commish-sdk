@@ -108,7 +108,10 @@ test("retries what may pass, refuses at once what won’t, and never shows the k
   });
   const error = await refused.reward().catch((reason) => reason);
   assert(error instanceof ReferralsError);
-  assert.deepEqual([error.code, error.status, error.requestId], ["invalid_api_key", 401, "req_1"]);
+  assert.deepEqual(
+    [error.code, error.status, error.requestId],
+    ["invalid_referral_key", 401, "req_1"],
+  );
   assert.equal(state.requests.length, 1);
   assert(!`${error.stack}${JSON.stringify(error)}`.includes("xxxx"));
   const leaky = createReferrals({

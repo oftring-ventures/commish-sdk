@@ -1,7 +1,7 @@
 import { argumentsFor, fail } from "./cli-http.mjs";
 import { localOrigin, siteOrigin } from "./referrals-checks.mjs";
 import { keyFile, saveLiveKey, stateFile } from "./referrals-live.mjs";
-import { item, mark, wrap } from "./referrals-look.mjs";
+import { explained, item, mark, wrap } from "./referrals-look.mjs";
 import { runReferralsCommand, secondsFrom, serverFrom, sharedGuidance } from "./referrals-run.mjs";
 
 export const liveHelp = () => ({
@@ -18,6 +18,15 @@ export const liveHelp = () => ({
     "--json",
     "--non-interactive",
   ],
+  meanings: {
+    "--site": "Where your customers open your app, if your host doesn’t say.",
+    "--host": "Saves the key there, and again if it was saved before.",
+    "--no-open": "Prints the page to open, and opens nothing itself.",
+    "--wait": "How long to stay, in seconds. An hour if you leave it out.",
+    "--api-url": "Another address for Commish.",
+    "--json": "Progress as JSON lines, and one receipt at the end.",
+    "--non-interactive": "Asks for no key press. A person still opens the page.",
+  },
   interpretation: `A person allows the key in the browser first. On Vercel, your own signed-in Vercel command-line tool then saves it as COMMISH_REFERRALS_KEY, for production only and as a sensitive one. This command never signs in, links, installs or deploys. For any other host it writes ${keyFile}, a private file git ignores, for you to copy and delete. The key is never printed and never an argument of another program. Then deploy as you usually do. The command opens a page of your site every ten seconds, for up to an hour or --wait, and ends once your site uses the key. Customers get links when you press Go Live in Commish, not before. Rerun the same command to go on where it stopped, or with --host to save the same key again. After Go Live, running it again replaces the key. With --json, progress goes to stderr as JSON lines and one receipt goes to stdout.`,
   progressEvents: [
     "host_found",
@@ -43,8 +52,8 @@ const guidance = {
     "This project has no Test key yet. Run “npx commish@latest add referrals” first, then this again.",
   live_key_found: ({ file }) =>
     `COMMISH_REFERRALS_KEY in ${file} is a Live key. It belongs with your host’s secrets only. Remove it there, run “npx commish@latest add referrals” to get your Test key back, then run this again.`,
-  invalid_api_key:
-    "Commish no longer knows this project’s Test key. Remove COMMISH_REFERRALS_KEY from .env.local, run “npx commish@latest add referrals”, then this again.",
+  test_key_revoked:
+    "This project’s Test key was revoked in Commish. Run “npx commish@latest add referrals” to connect it again, then this again.",
   test_only:
     "Commish doesn’t take the key in .env.local for a Test key. Run “npx commish@latest add referrals”, then this again.",
   workspace_suspended: "This workspace can’t use Live right now. Open it in Commish to see why.",
@@ -199,7 +208,7 @@ function resultText(result, look) {
       "",
       ...wrap(result.adds, look),
       "",
-      ...result.flags.map((flag) => `  ${flag}`),
+      ...explained(result),
       "",
       ...wrap(result.interpretation, look),
     ];

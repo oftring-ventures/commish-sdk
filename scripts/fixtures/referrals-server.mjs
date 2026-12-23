@@ -27,7 +27,7 @@ const details = {
   app_not_running:
     /^(?:npm|pnpm|yarn|bun)(?: run)? (?:dev|develop|start|serve)(?:[:_-](?:web|app|site|next|local|turbo|server|client|frontend))?$/,
   stripe_not_forwarding:
-    /^(?:localhost|127\.0\.0\.1|(?:[a-z0-9-]{1,63}\.){1,4}localhost)(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._-]+)*\/?$/,
+    /^(?:--all-snapshot --forward-to )?(?:localhost|127\.0\.0\.1|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,4}localhost)(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._-]+)*\/?$/,
   stripe_cli_missing: null,
   not_connected: filePath,
   edit_needed: filePath,
@@ -124,6 +124,14 @@ export async function startReferralsServer({
     state.live.set(hashOf(key), { status: "approved", used: false, live });
     return state.live.get(hashOf(key));
   };
+  /** Ends every Test key, as someone does on the Referrals page. */
+  const revokeTestKeys = () => {
+    for (const key of state.keys) if (key.startsWith("cm_test_")) state.keys.delete(key);
+  };
+  /** Ends every Live key, as turning Live off does. */
+  const turnOff = () => {
+    for (const request of state.live.values()) Object.assign(request, { ended: true, live: false });
+  };
   /** Answers the newest request for a Live key, as a person would in the browser. */
   const answerLive = (status = "approved") => {
     const request = [...state.live.values()].at(-1);
@@ -134,7 +142,7 @@ export async function startReferralsServer({
     const hash = path === "" && method === "POST" ? body?.keyHash : hashOf(key);
     if (path === "" && method === "POST") {
       if (key.startsWith("cm_live_")) throw refuse(403, "test_only");
-      if (!state.keys.has(key)) throw refuse(401, "invalid_api_key");
+      if (!state.keys.has(key)) throw refuse(401, "invalid_referral_key");
       if (state.suspended) throw refuse(403, "workspace_suspended");
       if (!only(body, ["keyHash"]) || !/^[a-f0-9]{64}$/.test(hash)) throw invalid();
       if (state.live.has(hash) && state.live.get(hash).project !== key)
@@ -161,7 +169,8 @@ export async function startReferralsServer({
       }
     }
     const request = state.live.get(hash);
-    if (!request) throw refuse(401, "invalid_referral_key");
+    const begins = path === "" && method === "POST";
+    if (!request || (request.ended && !begins)) throw refuse(401, "invalid_referral_key");
     if (request.status === "pending" && Date.now() > Date.parse(request.expiresAt))
       request.status = "expired";
     if (state.approve === "at_once") answerLive();
@@ -480,7 +489,7 @@ export async function startReferralsServer({
         response.writeHead(200, { "content-type": "text/plain" });
         return response.end(newest?.live ? "Live." : "Allowed. Go back to your terminal.");
       }
-      if (!keyPattern.test(key)) throw refuse(401, "invalid_api_key");
+      if (!keyPattern.test(key)) throw refuse(401, "invalid_referral_key");
       if (request.method === "POST" && request.headers["content-type"] !== "application/json")
         throw refuse(415, "invalid_request");
       const body = text ? JSON.parse(text) : null;
@@ -488,6 +497,8 @@ export async function startReferralsServer({
         if (request.method === "POST") {
           if (!only(body, ["projectName"]) || !body.projectName?.trim()) throw invalid();
           const known = state.setups.get(key);
+          if (known?.status === "approved" && !state.keys.has(key))
+            throw refuse(401, "invalid_referral_key");
           if (known && known.projectName !== body.projectName) throw refuse(409, "setup_conflict");
           if (!known) {
             const hash = createHash("sha256").update(key).digest("hex");
@@ -511,7 +522,7 @@ export async function startReferralsServer({
         return send(200, { data: liveRequest(request.method, forLive, key, body) });
       const liveKey = state.live.get(hashOf(key));
       if (liveKey?.status !== "approved" && !state.keys.has(key))
-        throw refuse(401, "invalid_api_key");
+        throw refuse(401, "invalid_referral_key");
       if (pathname === "/api/cli/referrals/progress" && request.method === "POST")
         return send(200, { data: progress(body) });
       const path = /^\/api\/v1\/referrals(\/.*)?$/.exec(pathname);
@@ -533,6 +544,8 @@ export async function startReferralsServer({
     approveSetup,
     allowLiveKey,
     answerLive,
+    revokeTestKeys,
+    turnOff,
     handOutAgain,
     close: () =>
       new Promise((resolve) => {

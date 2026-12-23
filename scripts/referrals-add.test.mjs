@@ -6,7 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { runAddCommand } from "../packages/sdk/bin/add-command.mjs";
+import { addHelp, runAddCommand } from "../packages/sdk/bin/add-command.mjs";
+import { liveHelp } from "../packages/sdk/bin/live-command.mjs";
 import { fakeInstaller, referralsApp } from "./fixtures/referrals-app.mjs";
 import { startReferralsServer } from "./fixtures/referrals-server.mjs";
 
@@ -65,6 +66,10 @@ test("--plan shows everything and touches nothing", async (t) => {
   assert.match(text, /This will add:\n {2}- Test keys +\.env\.local\n/);
   assert.match(text, /\+ {7}<Referrals \/>/);
   assert.match(text, /- {3}const session = await stripe\.checkout\.sessions\.create\(\{/);
+  assert.match(
+    text,
+    /\nIt installs @commish\/sdk too, in package\.json and your lockfile\.\n\nNew files, yours to change:\n/,
+  );
   assert.match(text, /Nothing has changed\. Run it again without --plan/);
   assert(!text.includes(ansi));
   for (const line of text.split("\n")) assert(line.length <= 100, line);
@@ -78,6 +83,43 @@ test("--plan shows everything and touches nothing", async (t) => {
     "lib/auth.ts",
   ]);
   assert.equal(receipt.edits, undefined);
+});
+
+test("the reward is said in the words the widget uses", async (t) => {
+  const said = async ([kind, friendAmount, customerAmount, unitName = null]) => {
+    const reward = { kind, friendAmount, customerAmount, unitName };
+    const { text } = await add(referralsApp(t), await serve(t, { reward }));
+    const [, friend, customer] = /Each friend gets (.+), and the customer gets (.+)\.\n/.exec(text);
+    return `${friend} / ${customer}`;
+  };
+  const rewards = [
+    ["months", 1, 3],
+    ["dollars", 1500, 12.5],
+    ["credits", 1, 10000],
+    ["gigabytes", 1, 5],
+    ["seats", 1, 2],
+    ["other", 1, 3, "Exports"],
+    ["other", 1, 2, "extra project"],
+    ["other", 1, 2, "API calls"],
+  ];
+  assert.deepEqual(await Promise.all(rewards.map(said)), [
+    "a month free / 3 months free",
+    "$1,500 off / $12.50 off",
+    "1 credit / 10,000 credits",
+    "1 GB / 5 GB",
+    "1 seat / 2 seats",
+    "1 export / 3 exports",
+    "1 extra project / 2 extra projects",
+    "1 API call / 2 API calls",
+  ]);
+});
+
+test("help says what each option does", () => {
+  for (const { flags, meanings } of [addHelp(), liveHelp()])
+    assert.deepEqual(
+      flags.map((flag) => flag.split(" ")[0]),
+      Object.keys(meanings),
+    );
 });
 
 test("an approved run adds all five, and a second run changes nothing", async (t) => {
@@ -95,6 +137,7 @@ test("an approved run adds all five, and a second run changes nothing", async (t
       "plan",
       "authorization_required",
       "approved",
+      "reward",
       "step_added",
       "installing",
       ...Array(4).fill("step_added"),
@@ -112,6 +155,11 @@ test("an approved run adds all five, and a second run changes nothing", async (t
     lstatSync(join(app.root, ".commish/referrals/.env.setup.local")).mode & 0o777,
     0o600,
   );
+  // A listing of its names shows no key.
+  const setup = app.read(".commish/referrals/.env.setup.local");
+  assert.match(setup, /cm_test_rk_/);
+  assert.equal(setup.replace(/=.*/g, ""), "COMMISH_SETUP\n");
+  assert.deepEqual(first.events[3].reward, server.state.reward);
   assert.equal(lstatSync(join(app.root, "components/referrals")).mode & 0o777, 0o755);
   assert.match(app.read("lib/auth.ts"), /friendJoined\(user\)/);
   assert.match(app.read("app/i/[code]/page.tsx"), /InvitationPage/);
@@ -351,6 +399,67 @@ test("a package that was named is installed, also over one that is there", async
     runs.map((run) => run.at(-1)),
     [runs[0].at(-1), named[1]],
   );
+  const { receipt } = await add(app, null, ["--plan", "--json", ...named]);
+  assert.equal(receipt.installs, "@commish/sdk");
+});
+
+test("a saved key that nobody approved in time is replaced", async (t) => {
+  const mine = `cm_test_rk_${"m".repeat(43)}`;
+  const app = referralsApp(t, { files: { ".env.local": `COMMISH_REFERRALS_KEY=${mine}\n` } });
+  const server = await serve(t, { approve: "by_hand" });
+  const link = ({ events }) => events.find((event) => event.approvalUrl).approvalUrl;
+  const late = await add(app, server, ["--json"]);
+  server.approveSetup(link(late).split("/").at(-1), "expired");
+  const again = await add(app, server, ["--json"]);
+  assert.notEqual(link(again), link(late));
+  assert.match(app.read(".env.local"), /=cm_test_rk_m+\n/);
+  server.approveSetup(link(again).split("/").at(-1));
+  assert.equal((await add(app, server)).code, added);
+  assert.doesNotMatch(app.read(".env.local"), /cm_test_rk_m+\n/);
+});
+
+test("a project whose Test key was revoked connects again with a new one", async (t) => {
+  const app = referralsApp(t);
+  const server = await serve(t);
+  await add(app, server, ["--name", "Pixelcraft"]);
+  const saved = () => key.exec(app.read(".env.local"))[0];
+  const first = saved();
+  app.write(".env.local", app.read(".env.local").replace(first, `"${first}" # Commish`));
+  const code = app.read("lib/auth.ts");
+  server.revokeTestKeys();
+  server.state.approve = "by_hand";
+
+  // The old key stays until the new one works, and a stopped run keeps its link.
+  const stopped = await add(app, server, ["--json"]);
+  assert.deepEqual([stopped.code, stopped.receipt.code], [2, "approval_pending"]);
+  const link = ({ events }) => events.find((event) => event.approvalUrl).approvalUrl;
+  assert(stopped.events.some(({ status }) => status === "key_revoked"));
+  assert.equal(saved(), first);
+  const again = await add(app, server, ["--json"]);
+  assert.equal(link(again), link(stopped));
+  assert(!again.events.some(({ status }) => status === "key_revoked"));
+
+  server.approveSetup(link(again).split("/").at(-1));
+  const done = await add(app, server);
+  assert.equal(done.code, added, done.text);
+  assert.notEqual(saved(), first);
+  assert(server.state.keys.has(saved()));
+  assert.match(app.read(".env.local"), /^COMMISH_REFERRALS_KEY="cm_test_rk_[\w-]{43}" # Commish\n/);
+  assert.equal(app.read("lib/auth.ts"), code);
+  assert.equal((await add(app, server)).code, added);
+  // It is still the same project, also without --name.
+  assert.deepEqual(
+    [...server.state.setups.values()].map(({ projectName }) => projectName),
+    ["Pixelcraft", "Pixelcraft"],
+  );
+
+  // And once more, with a link that nobody used in time.
+  server.revokeTestKeys();
+  const late = await add(app, server, ["--json"]);
+  server.approveSetup(link(late).split("/").at(-1), "expired");
+  assert.notEqual(link(await add(app, server, ["--json"])), link(late));
+  const { text } = await add(app, server);
+  assert.match(text, /Open this page:/);
 });
 
 test("links and readable state are refused", async (t) => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs, {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -19,6 +20,7 @@ import { runKeysCommand } from "../packages/sdk/bin/keys-command.mjs";
 import { siteOrigin } from "../packages/sdk/bin/referrals-checks.mjs";
 import { openDockerignore } from "../packages/sdk/bin/referrals-docker.mjs";
 import { liveEvents } from "../packages/sdk/bin/referrals-live.mjs";
+import { stateFrom, stateText } from "../packages/sdk/bin/referrals-state.mjs";
 import { vercelLink } from "../packages/sdk/bin/referrals-vercel.mjs";
 import { openSetupBrowser } from "../packages/sdk/bin/setup-authorization.mjs";
 import { replaceSetupFile, writeSetupFile } from "../packages/sdk/bin/setup-files.mjs";
@@ -58,7 +60,7 @@ async function project(t, { files = {}, ...options } = {}) {
       });
     return new Response(`<div data-referrals="${key?.slice(3, 7) ?? "off"}"></div>`);
   };
-  const saved = () => (app.has(statePath) ? JSON.parse(app.read(statePath)) : null);
+  const saved = () => (app.has(statePath) ? stateFrom(app.read(statePath)) : null);
   app.has = (path) => existsSync(join(app.root, path));
   const run = async (args = [], tools = {}) => {
     const said = { out: [], events: [] };
@@ -264,7 +266,7 @@ test("a person reads what is true, and what is left to do", async (t) => {
   assert.match(text, /✓ Your repository is unchanged/);
   assert.match(text, /Now deploy driftnote\.app as you usually do/);
   for (const event of liveEvents) assert(text.includes(`\n  ${event}\n`), event);
-  production.key = JSON.parse(app.read(statePath)).key;
+  production.key = stateFrom(app.read(statePath)).key;
   const done = await run();
   assert.match(done.text, /✓ driftnote\.app uses the Live key/);
   assert.match(done.text, /Now press Go Live in Commish\./);
@@ -724,6 +726,18 @@ test("a run that finds another one has ended starts no new key", async (t) => {
   assert(!app.has(statePath));
 });
 
+test("a listing of the names in the private files shows no key", async (t) => {
+  const { app, run, saved } = await project(t);
+  onVercel(t, app);
+  await run();
+  const names = (path) => app.read(path).replace(/=.*/g, "");
+  assert.match(app.read(statePath), liveKey);
+  assert.equal(names(statePath), "COMMISH_SETUP\n");
+  assert.equal(saved().version, 1);
+  app.write(statePath, JSON.stringify(saved()));
+  assert.equal((await run(["--json"])).receipt.code, "invalid_live_progress");
+});
+
 test("what a crash left of the key goes with it, and nothing else does", async (t) => {
   const { app, production, run, saved } = await project(t);
   onVercel(t, app);
@@ -909,6 +923,62 @@ test("a server’s and Vercel’s words can’t steer the terminal", async (t) =
   // An address is only ever built from IDs in their known form.
   for (const request of server.state.live.values()) request.workspaceId = "wrk_1/../../evil?x=";
   assert.equal((await run(["--json"])).receipt.code, "invalid_response");
+});
+
+test("a key that ended when Live was turned off is not taken for one in use", async (t) => {
+  const { app, server, production, run, saved } = await project(t);
+  onVercel(t, app);
+  await run();
+  const { key } = saved();
+  [...server.state.live.values()][0].used = true;
+  server.turnOff();
+  assert.equal((await run(["--json"])).receipt.code, "live_key_dropped");
+  assert.equal((await run()).code, 2);
+  assert.notEqual(saved().key, key);
+  production.key = saved().key;
+  assert.equal((await run(["--json"])).receipt.status, "in_use");
+});
+
+test("a revoked Test key is named, and the Live key it asked for stays", async (t) => {
+  const { app, server, run, saved } = await project(t);
+  onVercel(t, app);
+  await run();
+  const { key } = saved();
+  server.revokeTestKeys();
+  const revoked = await run(["--json"]);
+  assert.deepEqual([revoked.code, revoked.receipt.code], [1, "test_key_revoked"]);
+  assert.match(revoked.receipt.guidance, /add referrals/);
+  // Connected again, it goes on with the same Live key.
+  const [, before] = /COMMISH_REFERRALS_KEY=(\S+)/.exec(app.read(".env.local"));
+  const now = `cm_test_rk_${"n".repeat(43)}`;
+  app.write(".env.local", app.read(".env.local").replace(before, now));
+  app.write(
+    ".commish/referrals/.env.setup.local",
+    stateText({
+      version: 1,
+      key: now,
+      projectName: "Fixture",
+      server: server.url,
+      replaces: before,
+    }),
+  );
+  chmodSync(join(app.root, ".commish/referrals/.env.setup.local"), 0o600);
+  server.state.keys.add(now);
+  for (const request of server.state.live.values()) request.project = now;
+  assert.equal((await run(["--json"])).code, 2);
+  assert.equal(saved().key, key);
+  assert.equal(server.state.live.size, 1);
+});
+
+test("a key that ended before it was saved never reaches the host", async (t) => {
+  const { app, server, run } = await project(t);
+  const vercel = onVercel(t, app);
+  server.state.approve = "by_hand";
+  assert.equal((await run(["--json"])).receipt.code, "approval_pending");
+  server.answerLive();
+  server.turnOff();
+  assert.equal((await run(["--json"])).receipt.code, "live_key_dropped");
+  assert.deepEqual(vercel.envs(), []);
 });
 
 test("it needs the Test key, and refuses a Live one in the project", async (t) => {
