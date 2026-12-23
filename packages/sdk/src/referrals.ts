@@ -130,6 +130,13 @@ const idOf = (value: unknown): string | null =>
 const validCode = (value: unknown): value is string =>
   typeof value === "string" && value.length >= 3 && value.length <= 40 && codePattern.test(value);
 
+function parsed(text: string): Fields {
+  try {
+    return fields(JSON.parse(text));
+  } catch {
+    return {};
+  }
+}
 function externalId(value: unknown): string {
   // An email address doesn't fit, so one can't be sent by mistake.
   if (typeof value !== "string" || !idPattern.test(value)) throw new ReferralsError("invalid_id");
@@ -523,7 +530,8 @@ export class Referrals {
             Math.max(1, Math.min(limits.attemptMs, deadline - Date.now())),
           ),
         });
-        const answer = fields(await response.json().catch(() => null));
+        // A connection that stalls or breaks here counts as no answer, like one that never opened.
+        const answer = parsed(await response.text());
         if (response.ok && record(answer.data)) return answer.data as T;
         const code = fields(answer.error).code;
         const requestId = fields(answer.error).request_id;
@@ -602,7 +610,8 @@ function trialWith(months: number, data: Fields): Fields {
     return {};
   }
   const own = typeof data.trial_period_days === "number" ? data.trial_period_days : 0;
-  const free = (addMonths(today, Math.min(months, 24)) - today) / DAY;
+  const start = today + own * DAY;
+  const free = (addMonths(start, Math.min(months, 24)) - start) / DAY;
   return { trial_period_days: Math.min(own + free, 730) };
 }
 

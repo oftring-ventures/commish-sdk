@@ -262,10 +262,11 @@ test("checkout adds a friend’s month without touching what the app set", async
     },
     stripeWith(),
   );
-  assert.deepEqual(own.subscription_data, {
+  const { trial_period_days: withOwn, ...kept } = own.subscription_data;
+  assert(withOwn >= 28 + 14 && withOwn <= 31 + 14, `${withOwn}`);
+  assert.deepEqual(kept, {
     description: "Pro",
     metadata: { plan: "pro", [FRIEND_METADATA]: "friend-1" },
-    trial_period_days: days + 14,
   });
   const once = { mode: "payment" };
   assert.equal(await referrals.checkout("friend-1", once, stripeWith()), once);
@@ -286,6 +287,10 @@ test("a checkout tried again later the same day asks Stripe for the same thing",
   // January 31 to February 28, and the app's own two weeks.
   assert.equal(first.subscription_data.trial_period_days, 28 + 14);
   assert.equal(first.subscription_data.trial_end, undefined);
+  // The month starts when the app's own trial ends: March 2 to April 2, not February's 28 days.
+  const longer = { mode: "subscription", subscription_data: { trial_period_days: 30 } };
+  const after = await referrals.checkout("friend-1", longer, stripeWith());
+  assert.equal(after.subscription_data.trial_period_days, 30 + 31);
   t.mock.timers.tick(3 * 3_600_000);
   assert.deepEqual(await referrals.checkout("friend-1", params, stripeWith()), first);
   const ends = Date.UTC(2027, 2, 31, 9) / 1000;
@@ -405,8 +410,17 @@ test("only an outage makes later checkouts skip Commish", async () => {
   const broken = () => {
     throw new TypeError("fetch failed");
   };
+  // The status arrived, and then the connection stalled or broke.
+  const cutOff = () =>
+    new Response(
+      new ReadableStream({
+        start: (body) => body.error(new DOMException("timed out", "TimeoutError")),
+      }),
+    );
   for (const [first, pauses] of [
     [broken, true],
+    [cutOff, true],
+    [() => new Response("<html>"), false],
     [answer(500), true],
     [answer(503), true],
     [answer(429), true],
