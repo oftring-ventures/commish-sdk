@@ -14,14 +14,23 @@ export function stripeAccount() {
     customers: new Map(),
     subscriptions: new Map(),
     invoices: new Map(),
+    /** Every line of an invoice, which itself only shows the first ten. */
+    lines: new Map(),
     charges: new Map(),
     methods: [],
+    balance: [],
+    prices: new Map(),
+    disputes: [],
+    /** Answers kept by idempotency key, as Stripe does for a day. */
+    answers: new Map(),
     asked: [],
     failures: [],
   };
   /** Makes a later call fail: with an error, or "hang" for an answer that never comes. */
   const fail = (call, how = new Error("sk_test_secret"), times = 1) =>
     state.failures.push({ call, how, times });
+  /** As `fail`, but Stripe did the work and only its answer was lost. */
+  const lose = (call, times = 1) => state.failures.push({ call, how: "lose", times });
   /** One method of the client, which records what it was asked. */
   const method =
     (call, answer) =>
@@ -30,6 +39,8 @@ export function stripeAccount() {
       const failure = state.failures.find((item) => item.times > 0 && item.call === call);
       if (failure) {
         failure.times -= 1;
+        if (failure.how === "lose") await answer(...given);
+        if (failure.how === "lose") throw new Error("connection reset");
         if (failure.how === "hang") return new Promise(() => {});
         throw failure.how;
       }
@@ -55,6 +66,15 @@ export function stripeAccount() {
   }
   const addCard = (customer, fingerprint) =>
     state.methods.push({ id: id("pm"), type: "card", customer, card: { fingerprint } });
+  /** One item of a subscription, at this price in cents. */
+  function item(amount, interval = "month", more = {}) {
+    const price = {
+      id: id("price"),
+      recurring: { interval, interval_count: 1, usage_type: "licensed", ...more },
+    };
+    state.prices.set(price.id, price);
+    return { id: id("si"), amount, price };
+  }
   function subscribe(customer, more = {}) {
     const subscription = {
       id: id("sub"),
@@ -65,28 +85,73 @@ export function stripeAccount() {
       cancel_at_period_end: false,
       pause_collection: null,
       metadata: {},
+      currency: "usd",
+      created: 1_800_000_000 + count,
       ...more,
+      items: { data: more.items ?? [item(1900)], has_more: false },
     };
     state.subscriptions.set(subscription.id, subscription);
     return subscription;
   }
-  /** A paid invoice, with the charge that paid it. A card of null was no card at all. */
-  function pay(subscription, { amount = 1900, card = "card_a", ...more } = {}) {
-    const charge = {
-      id: id("ch"),
-      object: "charge",
+  /** A line for a whole period of one item, with this much off and tax of `taxed` percent. */
+  function regularLine({ id: item, amount, price }, off, taxed) {
+    const tax = Math.round(((amount - off) * taxed) / 100);
+    return {
       amount,
-      refunded: false,
-      payment_intent: id("pi"),
-      payment_method_details: card
-        ? { type: "card", card: { fingerprint: card } }
-        : { type: "link", link: {} },
+      discount_amounts: [{ amount: off }],
+      parent: { subscription_item_details: { subscription_item: item, proration: false } },
+      pricing: { price_details: { price: price.id } },
+      taxes: [
+        { amount: tax, tax_behavior: "exclusive" },
+        { amount: 7, tax_behavior: "inclusive" },
+      ],
     };
+  }
+  const prorated = (amount) => ({
+    amount,
+    discount_amounts: [],
+    parent: {
+      subscription_item_details: { subscription_item: id("si"), proration: true },
+    },
+    pricing: { price_details: { price: item(amount).price.id } },
+    taxes: [],
+  });
+  const totalOf = (lines) =>
+    lines.reduce(
+      (sum, { amount, discount_amounts, taxes }) =>
+        sum + amount - (discount_amounts[0]?.amount ?? 0) + (taxes[0]?.amount ?? 0),
+      0,
+    );
+  /** The regular lines of a subscription as it is now. */
+  const linesOf = ({ items, taxed = 0, off = 0 }) =>
+    items.data.map((one) => regularLine(one, Math.round((one.amount * off) / 100), taxed));
+  const billOf = (subscription, lines) => ({
+    object: "invoice",
+    currency: subscription.currency,
+    total: totalOf(lines),
+    lines: { data: lines.slice(0, 10), has_more: lines.length > 10 },
+  });
+  /**
+   * A paid invoice for the subscription as it is now, with the charge that paid it. A
+   * card of null was no card at all. `amount` is what was charged when that differs:
+   * the rest was off, or came from `credit`. `lines` stand in for the regular ones.
+   */
+  function pay(
+    subscription,
+    { amount, card = "card_a", credit = 0, lines = linesOf(subscription), ...more } = {},
+  ) {
+    if (amount !== undefined) {
+      lines = lines.slice(0, 1);
+      lines[0].taxes = [];
+      lines[0].amount = Math.max(amount, lines[0].amount);
+      lines[0].discount_amounts = [{ amount: lines[0].amount - amount }];
+    }
+    const bill = billOf(subscription, lines);
     const invoice = {
       id: id("in"),
-      object: "invoice",
+      ...bill,
       status: "paid",
-      amount_paid: amount,
+      amount_paid: bill.total - credit,
       customer: subscription.customer,
       status_transitions: { paid_at: 1_800_000_000 + count },
       parent: {
@@ -94,12 +159,44 @@ export function stripeAccount() {
       },
       ...more,
     };
-    if (amount > 0) state.charges.set(charge.id, { ...charge, invoice: invoice.id });
     state.invoices.set(invoice.id, invoice);
+    state.lines.set(invoice.id, lines);
+    if (invoice.amount_paid > 0) charge(invoice, invoice.amount_paid, card);
     return invoice;
   }
-  const chargeOf = (invoice) =>
-    [...state.charges.values()].find((charge) => charge.invoice === invoice) ?? null;
+  /** One more charge for an invoice. Several can share what it comes to. */
+  function charge(invoice, amount, card = "card_a") {
+    const made = {
+      id: id("ch"),
+      object: "charge",
+      amount,
+      amount_refunded: 0,
+      refunded: false,
+      disputed: false,
+      invoice: invoice.id,
+      payment_intent: id("pi"),
+      payment_method_details: card
+        ? { type: "card", card: { fingerprint: card } }
+        : { type: "link", link: {} },
+    };
+    state.charges.set(made.id, made);
+    return made;
+  }
+  const chargesOf = (invoice) =>
+    [...state.charges.values()].filter((charge) => charge.invoice === invoice);
+  const chargeOf = (invoice) => chargesOf(invoice)[0] ?? null;
+  /** Gives back a charge, or a part of it. */
+  function refund(charge, amount = charge.amount) {
+    charge.amount_refunded += amount;
+    charge.refunded = charge.amount_refunded === charge.amount;
+  }
+  /** Disputes a charge, or moves its dispute on. `disputed` stays true for good. */
+  function dispute(charge, status) {
+    charge.disputed = true;
+    const open = state.disputes.find((item) => item.charge === charge.id);
+    if (open) open.status = status;
+    else state.disputes.push({ id: id("du"), object: "dispute", charge: charge.id, status });
+  }
 
   /** The client of an app. An older one has no list of what paid an invoice. */
   function client({ older = false } = {}) {
@@ -107,6 +204,29 @@ export function stripeAccount() {
       const { invoice, ...rest } = charge;
       return older ? charge : rest;
     };
+    /** An older Stripe names the same things on a line in another way. */
+    const lineOf = (line) => {
+      const { parent, pricing, taxes, ...rest } = line;
+      const { subscription_item, proration } = parent.subscription_item_details;
+      return {
+        ...rest,
+        subscription_item,
+        proration,
+        price: state.prices.get(pricing.price_details.price),
+        tax_amounts: taxes.map(({ amount, tax_behavior }) => ({
+          amount,
+          inclusive: tax_behavior === "inclusive",
+        })),
+      };
+    };
+    const bill = (invoice) =>
+      older
+        ? {
+            ...invoice,
+            charge: invoice.id ? (chargeOf(invoice.id)?.id ?? null) : undefined,
+            lines: { ...invoice.lines, data: invoice.lines.data.map(lineOf) },
+          }
+        : invoice;
     return {
       customers: {
         retrieve: method("customers.retrieve", (key) => known(state.customers, key, "customer")),
@@ -125,8 +245,51 @@ export function stripeAccount() {
             query,
           );
         }),
+        listBalanceTransactions: method("customers.listBalanceTransactions", (key, query) => {
+          known(state.customers, key, "customer");
+          return page(state.balance.filter(({ customer }) => customer === key).reverse(), query);
+        }),
+        createBalanceTransaction: method(
+          "customers.createBalanceTransaction",
+          (key, params, { idempotencyKey } = {}) => {
+            const asked = JSON.stringify([key, params]);
+            const before = state.answers.get(idempotencyKey);
+            if (before && before.asked !== asked)
+              throw Object.assign(new Error("Keys for idempotent requests"), {
+                type: "StripeIdempotencyError",
+              });
+            if (before) return before.entry;
+            const customer = known(state.customers, key, "customer");
+            if (!Number.isInteger(params.amount)) throw refused("parameter_invalid_integer", "");
+            customer.currency ??= params.currency;
+            const entry = { id: id("cbtxn"), customer: key, type: "adjustment", ...params };
+            state.balance.push(entry);
+            if (idempotencyKey) state.answers.set(idempotencyKey, { asked, entry });
+            return entry;
+          },
+        ),
+      },
+      prices: {
+        retrieve: method("prices.retrieve", (key) => known(state.prices, key, "price")),
+      },
+      disputes: {
+        list: method("disputes.list", (query) =>
+          page(
+            state.disputes.filter(({ charge }) => charge === query.charge),
+            query,
+          ),
+        ),
       },
       subscriptions: {
+        search: method("subscriptions.search", ({ query, limit }) => {
+          const wanted = /^metadata\["commish_friend"\]:"(.*)"$/.exec(query)[1].toLowerCase();
+          return page(
+            newest(state.subscriptions).filter(
+              ({ metadata }) => metadata.commish_friend?.toLowerCase() === wanted,
+            ),
+            { limit },
+          );
+        }),
         list: method("subscriptions.list", (query) =>
           page(
             newest(state.subscriptions).filter(
@@ -138,9 +301,28 @@ export function stripeAccount() {
         ),
       },
       invoices: {
-        retrieve: method("invoices.retrieve", (key) => {
-          const invoice = known(state.invoices, key, "invoice");
-          return older ? { ...invoice, charge: chargeOf(key)?.id ?? null } : invoice;
+        retrieve: method("invoices.retrieve", (key) => bill(known(state.invoices, key, "invoice"))),
+        listLineItems: method("invoices.listLineItems", (key, query) => {
+          const { data, ...rest } = page(state.lines.get(key), query);
+          return { ...rest, data: older ? data.map(lineOf) : data };
+        }),
+        list: method("invoices.list", (query) =>
+          page(
+            newest(state.invoices)
+              .filter(
+                ({ status, parent }) =>
+                  status === query.status &&
+                  parent.subscription_details.subscription === query.subscription,
+              )
+              .map(bill),
+            query,
+          ),
+        ),
+        createPreview: method("invoices.createPreview", (params) => {
+          const subscription = known(state.subscriptions, params.subscription, "subscription");
+          if (subscription.customer !== params.customer || params.preview_mode !== "recurring")
+            throw refused("parameter_invalid", "preview");
+          return bill(billOf(subscription, linesOf(subscription)));
         }),
       },
       charges: {
@@ -151,22 +333,12 @@ export function stripeAccount() {
         : {
             invoicePayments: {
               list: method("invoicePayments.list", (query) => {
-                const charge = chargeOf(query.invoice);
-                return page(
-                  charge
-                    ? [
-                        {
-                          invoice: query.invoice,
-                          status: "paid",
-                          payment: {
-                            type: "payment_intent",
-                            payment_intent: charge.payment_intent,
-                          },
-                        },
-                      ]
-                    : [],
-                  query,
-                );
+                const paid = chargesOf(query.invoice).map(({ payment_intent }) => ({
+                  invoice: query.invoice,
+                  status: "paid",
+                  payment: { type: "payment_intent", payment_intent },
+                }));
+                return page(paid, query);
               }),
             },
             paymentIntents: {
@@ -184,5 +356,21 @@ export function stripeAccount() {
           }),
     };
   }
-  return { state, client, fail, addCustomer, addCard, subscribe, pay, chargeOf };
+  return {
+    state,
+    client,
+    fail,
+    lose,
+    addCustomer,
+    addCard,
+    subscribe,
+    item,
+    prorated,
+    linesOf,
+    pay,
+    charge,
+    chargeOf,
+    refund,
+    dispute,
+  };
 }

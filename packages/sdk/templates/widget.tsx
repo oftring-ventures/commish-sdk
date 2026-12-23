@@ -1,6 +1,6 @@
 // Added by “commish add referrals”. It’s yours: change anything here.
 
-import { friendNames, referrals, signedInPerson } from "__REFERRALS__";
+import { friendNames, giveWaiting, referrals, signedInPerson } from "__REFERRALS__";
 import type { ReferralCustomer, ReferralFriend } from "@commish/sdk/referrals";
 import { headers } from "next/headers";
 import { type CSSProperties, Suspense } from "react";
@@ -40,6 +40,7 @@ async function Loaded({ page }: { page: boolean }) {
   const person = await signedInPerson();
   if (!person) return null;
   const customer = await load(person);
+  if (customer) giveWaiting();
   const Heading = page ? "h1" : "h2";
   if (!customer)
     return (

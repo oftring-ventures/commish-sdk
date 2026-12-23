@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { TEST_CUSTOMER } from "../dist/referral-gifts.js";
 import { CliError, fail } from "./cli-http.mjs";
 import { createChecks } from "./referrals-checks.mjs";
 import { endTrial, keyProblems } from "./referrals-trial.mjs";
@@ -8,7 +9,7 @@ const graceMs = 15_000;
 const uncounted = (lead) =>
   `${lead}, but Commish hasn’t counted the payment. Your app’s own terminal says why, on a line that starts with “Commish:”. Then resend the event in Stripe.`;
 /** The made-up customer whose link the first friend opens. */
-const theo = { customerId: "commish-test-theo", name: "Theo" };
+const theo = { customerId: TEST_CUSTOMER, name: "Theo" };
 /** The forms the SDK itself holds a link's code and a person's ID to. */
 export const isLinkCode = (value) =>
   typeof value === "string" &&

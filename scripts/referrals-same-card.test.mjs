@@ -176,7 +176,7 @@ test("nothing is compared for a stranger, a later payment or an erased customer"
   await stranger.referrals.stripeEvent(event(invoice), stranger.account.client());
   assert.deepEqual(
     stranger.state.requests.map(({ method, path }) => `${method} ${path.slice(17)}`).sort(),
-    ["GET /friends/omar", "POST /checks"],
+    ["GET /friends/omar", "POST /checks", "POST /gifts/claim"],
   );
   assert.match(stranger.logs.join(), /\(not_referred, evt_1\)/);
 
@@ -185,11 +185,15 @@ test("nothing is compared for a stranger, a later payment or an erased customer"
       Object.assign(state.friends.get("omar"), { paymentId: "in_before", status: "waiting" });
     },
     ({ state }) => state.customers.clear(),
+    // The made-up customer of the setup has no card.
+    ({ state }) => {
+      state.customers = new Map([["commish-test-theo", state.customers.get("mina")]]);
+    },
   ]) {
-    const one = await pair(t);
+    const one = await pair(t, { findPerson: () => assert.fail("nobody is looked up") });
     change(one);
     assert.equal(await one.pays("card_mina"), null);
-    assert.deepEqual(one.account.state.asked, []);
+    assert(!one.account.state.asked.some(([call]) => /Card|PaymentMethods/.test(call)));
     assert.deepEqual(one.logs, []);
   }
 });
@@ -199,7 +203,6 @@ test("whatever goes wrong with the card, the payment is still reported", async (
   for (const [what, options, set, given = {}] of [
     ["Commish can’t say who this is", {}, ({ fail }) => fail(/friends\/omar/, 503, 3)],
     ["the app’s database is down", { findPerson: () => Promise.reject(new Error("db")) }],
-    ["no Stripe client was passed", {}, undefined, { client: undefined }],
     ["a client without what is needed", {}, undefined, { client: { invoices: {} } }],
     ["Stripe can’t look anyone up", {}, ({ account }) => account.fail("customers.list")],
     ["Stripe can’t list cards", {}, (o) => o.account.fail("customers.listPaymentMethods")],
@@ -219,6 +222,15 @@ test("whatever goes wrong with the card, the payment is still reported", async (
     assert.match(one.logs[0], /card wasn’t compared\. Their payment still counts \(\w+, evt_1\)/);
     assert(!one.logs[0].includes("sk_test_secret"));
   }
+});
+
+test("a webhook without the Stripe client says so once, and still reports", async (t) => {
+  const one = await pair(t);
+  assert.equal(await one.pays("card_mina", { client: null }), null);
+  await one.referrals.stripeEvent(event({}), undefined);
+  assert.equal(one.logs.length, 2);
+  assert.match(one.logs[0], /card wasn’t compared.*\(stripe_client_required, evt_1\)/);
+  assert.match(one.logs[1], /Customers who bring friends can’t get.*second argument/);
 });
 
 test("a restricted key without a permission is told apart from an outage", async (t) => {

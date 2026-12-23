@@ -630,13 +630,41 @@ The files are yours. They call `@commish/sdk/referrals` on your server with
 
 `commish add referrals --help` lists the options and exit codes.
 
+### How rewards are given
+
+Commish never calls your app. Your app asks what is waiting after each event from
+Stripe, after a friend signs up and when someone opens the card, always once your
+response is sent and at most about once a minute.
+
+| Reward | A friend, when they join | A customer who shared, 30 days after the friend pays |
+| --- | --- | --- |
+| Months | A free trial at their first Checkout | Nothing. Your log says so |
+| Dollars | Nothing. Your log says so | Credit in US dollars on their Stripe balance |
+| Credits, gigabytes, seats, your own unit | Your `giveReward` | Your `giveReward` |
+
+Before a customer gets anything, your app looks in Stripe what became of the friend's
+payment. Refunded in full or lost in a dispute, it earns nothing. While a dispute is
+open, or Stripe can't be asked, the reward waits. Any refund you report ends a reward for
+as long as it hasn't been given. What was given stays.
+
+For the last row you write two functions in `lib/referrals.ts`. `giveReward` gives
+someone their reward, and `rewardGiven` answers whether it did so before. Both get a
+`giftId`. A reward can be handed out twice, when a server stops halfway for example, so
+save that ID in the same step as the reward and never add one twice.
+
+What this writes to your Stripe account:
+
+- one customer balance transaction for each reward in dollars. Its metadata
+  holds `commish_gift` and, in `commish_reward`, what it was for. Leave `commish_gift`
+  in place: it is how your app knows that the credit was given.
+- `commish_friend`, with your own ID for the friend, in their subscription's metadata.
+
 ### Limits
 
 - A payment or refund is reported after your webhook has answered, and a report that
-  fails is tried again right there. If every try fails it is lost, and your log names the
-  event. If your host stops it first, nothing is logged. A lost payment leaves the customer without their reward
-  until the friend's next invoice is paid, which then counts instead. A lost refund
-  leaves the reward in place. Sending the event again from Stripe reports either.
+  fails is tried again right there. If every try fails, your log names the
+  event. If your host stops it first, nothing is logged. A lost payment is looked for in
+  Stripe a while later. A lost refund is noticed before the reward is given.
 - A sign-up that can't be reported is reported at that friend's Checkout instead. If
   Commish can't be reached then either, the friend isn't counted.
 - When a friend pays, your webhook compares the card's fingerprint in Stripe with the
@@ -646,9 +674,22 @@ The files are yours. They call `@commish/sdk/referrals` on your server with
   compare. Those payments count as usual.
 - `personInStripe` in your `lib/referrals.ts` says how Stripe knows someone: a Stripe
   customer ID if you keep it, otherwise an email address. An address that several Stripe
-  customers share is only used when exactly one of them has a subscription. With
+  customers share is only used when exactly one of them has a subscription. An address
+  that someone else signs up with later still leads to the first person's Stripe
+  customer, and keeping the customer ID with each user prevents that. With
   Supabase it needs a secret key in your environment. Without one, or without a login
-  the command knows, you write that function, and nothing is compared until you do.
+  the command knows, you write that function. Until you do, nothing is compared, and no
+  customer gets dollars.
+- A reward in dollars waits for a subscription in US dollars that goes on, unless the
+  customer paid you in dollars before. It also waits while the customer can't be found in
+  Stripe. Other rewards wait for nothing. Your app tries again at least once a day.
+- Credit that was given is found by its ID on the customer's balance. If Stripe's answer
+  was lost, and before the next try, over a day later, that person got another email
+  address or Stripe customer, it isn't found and they can get it twice. Keeping Stripe's
+  customer ID with each user prevents most of that.
+- Credit comes off the next invoice in its currency, and someone who pays yearly may
+  wait until that one. Rewards need an event from Stripe to be given, so an app with
+  few of them gives a little later.
 - A friend's free month is only for a first subscription, and Stripe has to confirm
   it: `withReferral` needs your Stripe client as its second argument, and looks the
   friend up with `subscriptions.list` and `subscriptions.search`. When it can't, the
@@ -660,6 +701,8 @@ The files are yours. They call `@commish/sdk/referrals` on your server with
   seconds. A friend who checks out then gets no free month, but their payment counts:
   until Commish answers again, every signed-in person's ID goes in their subscription's
   metadata. For someone nobody sent, your log later says so, and there's nothing to do.
+- For a friend, Checkout also waits for Stripe, for 4 seconds at most, to confirm that
+  it's their first subscription.
 - A Checkout that passes an `idempotencyKey` isn't changed, because the fields can differ
   between two clicks. The command prints what to add. Make a new key for each click then.
 
@@ -671,10 +714,12 @@ and Stripe's own log of requests names it.
 
 | Permission | Access | For |
 | --- | --- | --- |
-| Subscriptions | Read | Confirming a first subscription |
-| Invoices | Read | Finding which payment a refund or a card belongs to |
-| Customers, Payment Methods | Read | Finding the customer who shared, and their saved cards |
-| Payment Intents, Charges | Read | Seeing which card paid |
+| Subscriptions | Read | Confirming a first subscription, and its currency |
+| Invoices | Read | Finding payments, and what became of them |
+| Customers, including their balance | Write | Finding the customer who shared, and giving them credit |
+| Payment Methods | Read | Seeing their saved cards |
+| Disputes | Read | Seeing how a dispute about a payment ended |
+| Payment Intents, Charges | Read | Seeing which card paid, and whether it was refunded |
 | Subscriptions | Write, in Test only | Letting the command end the free month early |
 
 ## Webhook verification and processing

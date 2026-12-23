@@ -34,6 +34,8 @@ function kept({ detail, ...step }) {
   const allowed = step.reason ? details[step.reason] : filePath;
   return detail !== undefined && allowed?.test(detail) ? { ...step, detail } : step;
 }
+const ownKinds = ["credits", "gigabytes", "seats", "other"];
+const laterReasons = ["no_subscription", "customer_not_found", "currency", "not_set_up", "failed"];
 const invalid = () => Object.assign(new Error("invalid"), { status: 400, code: "invalid_request" });
 const refuse = (status, code) => Object.assign(new Error(code), { status, code });
 
@@ -53,6 +55,9 @@ export async function startReferralsServer({
     customers: new Map(),
     friends: new Map(),
     refunds: new Set(),
+    gifts: new Map(),
+    /** Friends who joined a while ago without a payment. */
+    unpaid: new Set(),
     opens: 0,
     checks: 0,
     progress: [],
@@ -60,6 +65,30 @@ export async function startReferralsServer({
   };
   /** Makes the next matching requests fail: a status, or "drop" to cut the line. */
   const fail = (path, how, times = 1) => state.failures.push({ path, how, times });
+  /** Something the app still has to hand over. */
+  function addGift(person, friend) {
+    const { kind, unitName, friendAmount, customerAmount } = friend.reward;
+    const gift = {
+      giftId: `rfg_${randomBytes(16).toString("hex")}`,
+      for: person.for,
+      personId: person.id,
+      kind,
+      amount: person.for === "friend" ? friendAmount : customerAmount,
+      unitName,
+      paymentId: person.for === "friend" ? null : friend.paymentId,
+    };
+    state.gifts.set(gift.giftId, { gift, friend, status: "waiting", freeAt: 0, answers: [] });
+    return gift;
+  }
+  function earn(friend) {
+    friend.status = "earned";
+    const owner = [...state.customers].find(([, item]) => item.code === friend.code);
+    if (owner) addGift({ for: "customer", id: owner[0] }, friend);
+  }
+  /** As if the time a gift is kept for one process, or waits after “later”, were over. */
+  const handOutAgain = () => {
+    for (const item of state.gifts.values()) item.freeAt = 0;
+  };
   const newest = (code) =>
     [...state.friends.entries()].filter(([, friend]) => friend.code === code).at(-1);
 
@@ -118,7 +147,7 @@ export async function startReferralsServer({
       const owner = [...state.customers].find(([, item]) => item.code === body.code);
       if (!owner) return { status: "unknown_link", reward: null };
       if (owner[0] === body.friendId) return { status: "own_link", reward: null };
-      state.friends.set(body.friendId, {
+      const friend = {
         code: body.code,
         status: "joined",
         joinedAt: new Date().toISOString(),
@@ -126,7 +155,10 @@ export async function startReferralsServer({
         waitsUntil: null,
         paymentId: null,
         reward: state.reward,
-      });
+      };
+      state.friends.set(body.friendId, friend);
+      if (ownKinds.includes(state.reward.kind))
+        addGift({ for: "friend", id: body.friendId }, friend);
       return { status: "joined", reward: state.reward };
     }
     const asked = /^\/friends\/([A-Za-z0-9._:-]+)$/.exec(path)?.[1];
@@ -175,7 +207,11 @@ export async function startReferralsServer({
       if (!friend) return { status: "not_referred" };
       state.refunds.add(body.paymentId);
       if (friend.paymentId !== body.paymentId) return { status: "no_reward" };
-      if (friend.status === "earned") return { status: "reward_kept" };
+      const mine = [...state.gifts.values()].find(
+        (item) => item.friend === friend && item.gift.for === "customer",
+      );
+      if (mine?.status === "given") return { status: "reward_kept" };
+      if (mine) mine.status = "refunded";
       friend.status = "refunded";
       return { status: "reward_ended" };
     }
@@ -183,12 +219,47 @@ export async function startReferralsServer({
       const friend = state.friends.get(body.friendId);
       if (!friend) return { status: "not_referred" };
       if (friend.status === "joined") return { status: "no_reward" };
-      if (friend.status === "waiting") friend.status = "earned";
+      if (friend.status === "waiting") earn(friend);
       return { status: friend.status };
     }
     if (method === "POST" && path === "/checks") {
       if (!only(body, ["check"]) || body.check !== "payments") throw invalid();
       state.checks += 1;
+      return { status: "recorded" };
+    }
+    if (method === "POST" && path === "/gifts/claim") {
+      if (!only(body, ["stripe"]) || typeof body.stripe !== "boolean") throw invalid();
+      const free = [...state.gifts.values()].filter(
+        ({ gift, status, freeAt }) =>
+          status === "waiting" && freeAt <= Date.now() && (body.stripe || gift.for === "friend"),
+      );
+      const claimed = free.slice(0, 10);
+      for (const item of claimed) Object.assign(item, { freeAt: Date.now() + 300_000, held: true });
+      return {
+        gifts: claimed.map(({ gift }) => gift),
+        unpaidFriends: body.stripe ? [...state.unpaid].slice(0, 10) : [],
+      };
+    }
+    const giftId = /^\/gifts\/(rfg_[0-9a-f]{32})$/.exec(path)?.[1];
+    if (giftId && method === "POST") {
+      const { status, reason } = body ?? {};
+      const item = state.gifts.get(giftId);
+      if (
+        !only(body, status === "later" ? ["status", "reason"] : ["status"]) ||
+        !["given", "refunded", "later"].includes(status) ||
+        (status === "later" && !laterReasons.includes(reason)) ||
+        (status === "refunded" && item?.gift.for !== "customer")
+      )
+        throw invalid();
+      if (!item) return { status: "unknown_gift" };
+      if (item.status === "given") return { status: "already_given" };
+      // Whoever comes late says nothing about the one who has it now.
+      if (status === "later" && !item.held) return { status: "recorded" };
+      item.held = false;
+      item.answers.push(reason ?? status);
+      if (status === "later") item.freeAt = Date.now() + 3_600_000;
+      else item.status = status;
+      if (status === "refunded") item.friend.status = "refunded";
       return { status: "recorded" };
     }
     const person = /^\/customers\/([A-Za-z0-9._:-]+)$/.exec(path)?.[1];
@@ -354,6 +425,7 @@ export async function startReferralsServer({
     state,
     fail,
     approveSetup,
+    handOutAgain,
     close: () =>
       new Promise((resolve) => {
         server.close(resolve);

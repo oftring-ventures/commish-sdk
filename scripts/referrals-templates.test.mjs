@@ -88,6 +88,34 @@ test("JavaScript gets the same program, with its comments, without the types", (
   );
 });
 
+test("the words promise what each kind of reward really brings", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "commish-referrals-words-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { body } = render({ ...apps[3], typescript: false }).find(({ path }) =>
+    path.endsWith("words.js"),
+  );
+  const file = join(root, "words.mjs");
+  writeFileSync(file, body.replace(/import \{ appName \}.*/, 'const appName = "Notes";'));
+  const { explain } = await import(pathToFileURL(file).href);
+  const say = (kind, friendAmount, customerAmount, unitName = null) =>
+    explain({ kind, friendAmount, customerAmount, unitName });
+  const bill = "Yours comes off your next bill, 30 days after they pay.";
+  assert.equal(say("months", 1, 1), `Your friend’s first month is free. ${bill}`);
+  assert.equal(
+    say("months", 2, 3),
+    "Your friend’s first 2 months are free. Yours come off your next bills, 30 days after they pay.",
+  );
+  assert.equal(say("dollars", 10, 20), `Theirs comes off their first payment. ${bill}`);
+  assert.equal(
+    say("credits", 100, 500),
+    "Your friend gets 100 credits when they join. 30 days after they pay, you get 500 credits.",
+  );
+  assert.equal(
+    say("other", 1, 1, "Exports"),
+    "Your friend gets an export when they join. 30 days after they pay, you get an export.",
+  );
+});
+
 test("the TypeScript files pass a strict project’s own check", (t) => {
   const root = mkdtempSync(join(tmpdir(), "commish-referrals-types-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -235,6 +263,8 @@ async function app(t, { readOnly } = {}) {
   t.after(server.close);
   const jar = cookieJar({ readOnly });
   const next = {
+    // Tests of what happens after a response run it themselves, so none outlives its test.
+    after: () => {},
     cookies: async () => jar,
     headers: async () => new Headers(),
     signedInPerson: async () => ({ id: "friend-1", createdAt: new Date() }),
@@ -330,9 +360,10 @@ export const createReferrals = none, REFERRAL_COOKIE = "", REFERRAL_COOKIE_SECON
 
 test("a webhook answers first, and the payment is reported after its response", async (t) => {
   const { referrals, next, server } = await app(t);
-  await referrals.friendJoined();
   const waiting = [];
   next.after = (work) => waiting.push(work);
+  await referrals.friendJoined();
+  waiting.length = 0;
   server.state.requests.length = 0;
   assert.equal(referrals.referralPayment(paid), undefined);
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -368,6 +399,23 @@ test("a join counts as done where its cookie can’t be deleted", async (t) => {
   const { referrals, server } = await app(t, { readOnly: true });
   assert.equal(await referrals.friendJoined(), true);
   assert.equal(server.state.friends.size, 1);
+});
+
+test("a friend gets a reward of the app’s own right after they join, and once", async (t) => {
+  const { referrals, server, next } = await app(t);
+  server.state.reward = { kind: "credits", friendAmount: 5, customerAmount: 5, unitName: null };
+  const waiting = [];
+  next.after = (work) => waiting.push(work);
+  await referrals.friendJoined();
+  // The response goes out first.
+  assert.equal(server.state.requests.at(-1).path, "/api/v1/referrals/friends");
+  await Promise.all(waiting.splice(0).map((work) => work()));
+  const [{ gift, answers }] = server.state.gifts.values();
+  assert.equal(gift.personId, "friend-1");
+  // Until the developer writes giveReward, it waits.
+  assert.deepEqual(answers, ["not_set_up"]);
+  await referrals.friendJoined();
+  assert.equal(waiting.length, 0);
 });
 
 test("someone who signs up elsewhere is noticed by the route, which says whether it worked", async (t) => {
