@@ -11,7 +11,12 @@ const exact = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // Server entries hold secret-bearing code and must never resolve in browser
 // bundles; the SDK client only needs fetch, so it may also resolve on edge runtimes.
 const entries = {
-  sdk: { ".": "index", "./browser": "browser", "./webhooks": "webhooks" },
+  sdk: {
+    ".": "index",
+    "./browser": "browser",
+    "./webhooks": "webhooks",
+    "./referrals": "referrals",
+  },
   next: {
     ".": "index",
     "./browser": "browser",

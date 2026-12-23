@@ -1,0 +1,321 @@
+import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+
+// An in-memory stand-in for the referral addresses of Commish, strict about what
+// it accepts. Tests start it; nothing here talks to a network.
+const keyPattern = /^cm_test_rk_[A-Za-z0-9_-]{43}$/;
+const id = (value) => typeof value === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(value);
+const only = (value, names) =>
+  value !== null &&
+  typeof value === "object" &&
+  Object.keys(value).every((name) => names.includes(name));
+const month = { kind: "months", friendAmount: 1, customerAmount: 1, unitName: null };
+const stepNames = ["keys", "widget", "links", "signups", "payments"];
+const reasons = [
+  "app_not_running",
+  "not_connected",
+  "stripe_cli_missing",
+  "stripe_not_forwarding",
+  "edit_needed",
+];
+const invalid = () => Object.assign(new Error("invalid"), { status: 400, code: "invalid_request" });
+const refuse = (status, code) => Object.assign(new Error(code), { status, code });
+
+export async function startReferralsServer({
+  reward = month,
+  approve = "at_once",
+  keys = [],
+  port = 0,
+} = {}) {
+  const state = {
+    reward,
+    approve,
+    requests: [],
+    setups: new Map(),
+    keys: new Set(keys),
+    customers: new Map(),
+    friends: new Map(),
+    refunds: new Set(),
+    opens: 0,
+    checks: 0,
+    progress: [],
+    failures: [],
+  };
+  /** Makes the next matching requests fail: a status, or "drop" to cut the line. */
+  const fail = (path, how, times = 1) => state.failures.push({ path, how, times });
+  const newest = (code) =>
+    [...state.friends.entries()].filter(([, friend]) => friend.code === code).at(-1);
+
+  function setupAnswer(key) {
+    const setup = state.setups.get(key);
+    if (!setup) throw refuse(404, "not_found");
+    if (setup.status === "pending" && Date.now() > Date.parse(setup.expiresAt))
+      setup.status = "expired";
+    if (setup.status === "pending" && state.approve === "at_once") approveSetup(setup.requestId);
+    return { ...setup };
+  }
+  function approveSetup(requestId, status = "approved") {
+    for (const [key, setup] of state.setups)
+      if (setup.requestId === requestId) {
+        setup.status = status;
+        if (status === "approved") {
+          setup.workspace = { id: "wrk_fixture000001", name: setup.projectName };
+          state.keys.add(key);
+        }
+      }
+  }
+  function report(method, path, body) {
+    if (method === "GET" && path === "") return { mode: "test", reward: state.reward };
+    if (method === "POST" && path === "/links") {
+      if (!only(body, ["customerId", "name"]) || !id(body.customerId)) throw invalid();
+      if (body.name !== undefined && typeof body.name !== "string") throw invalid();
+      const known = state.customers.get(body.customerId);
+      if (known) return { code: known.code, created: false };
+      const stem = (body.name ?? "")
+        .split(" ")[0]
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+      const taken = new Set([...state.customers.values()].map((customer) => customer.code));
+      let code = stem.length >= 3 ? stem : randomBytes(4).toString("hex");
+      for (let n = 2; taken.has(code); n += 1) code = `${stem}-${n}`;
+      state.customers.set(body.customerId, { code, name: body.name ?? null });
+      return { code, created: true };
+    }
+    if (method === "POST" && path === "/opens") {
+      if (!only(body, ["code"]) || typeof body.code !== "string") throw invalid();
+      const customer = [...state.customers.values()].find((item) => item.code === body.code);
+      if (!customer) return { status: "unknown_link" };
+      state.opens += 1;
+      return {
+        status: "found",
+        code: customer.code,
+        firstName: customer.name?.split(" ")[0] || null,
+        reward: state.reward,
+      };
+    }
+    if (method === "POST" && path === "/friends") {
+      if (!only(body, ["code", "friendId"]) || typeof body.code !== "string" || !id(body.friendId))
+        throw invalid();
+      const known = state.friends.get(body.friendId);
+      if (known) return { status: "already_joined", reward: known.reward };
+      const owner = [...state.customers].find(([, item]) => item.code === body.code);
+      if (!owner) return { status: "unknown_link", reward: null };
+      if (owner[0] === body.friendId) return { status: "own_link", reward: null };
+      state.friends.set(body.friendId, {
+        code: body.code,
+        status: "joined",
+        joinedAt: new Date().toISOString(),
+        paidAt: null,
+        waitsUntil: null,
+        paymentId: null,
+        reward: state.reward,
+      });
+      return { status: "joined", reward: state.reward };
+    }
+    if (method === "POST" && path === "/payments") {
+      if (
+        !only(body, ["friendId", "paymentId", "paidAt", "sameCard"]) ||
+        !id(body.friendId) ||
+        !id(body.paymentId) ||
+        !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(body.paidAt) ||
+        typeof body.sameCard !== "boolean"
+      )
+        throw invalid();
+      const friend = state.friends.get(body.friendId);
+      if (!friend) return { status: "not_referred" };
+      const first = friend.status === "joined";
+      if (first) {
+        friend.paymentId = body.paymentId;
+        friend.paidAt = body.paidAt;
+        friend.waitsUntil = new Date(Date.parse(body.paidAt) + 30 * 86_400_000).toISOString();
+        friend.status = state.refunds.has(body.paymentId) ? "refunded" : "waiting";
+      }
+      return {
+        status: first ? "recorded" : "already_recorded",
+        reward: { status: friend.status, waitsUntil: friend.waitsUntil },
+      };
+    }
+    if (method === "POST" && path === "/refunds") {
+      if (!only(body, ["friendId", "paymentId"]) || !id(body.friendId) || !id(body.paymentId))
+        throw invalid();
+      const friend = state.friends.get(body.friendId);
+      if (!friend) return { status: "not_referred" };
+      state.refunds.add(body.paymentId);
+      if (friend.paymentId !== body.paymentId) return { status: "no_reward" };
+      if (friend.status === "earned") return { status: "reward_kept" };
+      friend.status = "refunded";
+      return { status: "reward_ended" };
+    }
+    if (method === "POST" && path === "/test-wait") {
+      const friend = state.friends.get(body.friendId);
+      if (!friend) return { status: "not_referred" };
+      if (friend.status === "joined") return { status: "no_reward" };
+      if (friend.status === "waiting") friend.status = "earned";
+      return { status: friend.status };
+    }
+    if (method === "POST" && path === "/checks") {
+      if (!only(body, ["check"]) || body.check !== "payments") throw invalid();
+      state.checks += 1;
+      return { status: "recorded" };
+    }
+    const person = /^\/customers\/([A-Za-z0-9._:-]+)$/.exec(path)?.[1];
+    if (person && method === "DELETE") {
+      const known = state.customers.delete(person) || state.friends.delete(person);
+      return { status: known ? "erased" : "not_found" };
+    }
+    if (person && method === "GET") {
+      const customer = state.customers.get(person);
+      if (!customer) return { status: "no_link" };
+      const friends = [...state.friends].filter(([, friend]) => friend.code === customer.code);
+      const earned = friends.filter(([, friend]) => friend.status === "earned");
+      return {
+        status: "found",
+        code: customer.code,
+        reward: state.reward,
+        friendCount: friends.length,
+        earned: earned.length
+          ? [
+              {
+                kind: state.reward.kind,
+                unitName: state.reward.unitName,
+                amount: earned.length * state.reward.customerAmount,
+                rewards: earned.length,
+              },
+            ]
+          : [],
+        friends: friends.map(([friendId, friend]) => ({
+          friendId,
+          joinedAt: friend.joinedAt,
+          status: friend.status,
+          paidAt: friend.paidAt,
+          waitsUntil: friend.waitsUntil,
+          reward: friend.reward,
+        })),
+      };
+    }
+    throw refuse(404, "not_found");
+  }
+  function progress(body) {
+    const steps = body?.steps;
+    if (
+      !only(body, ["steps", "appUrl", "code"]) ||
+      !only(steps, stepNames) ||
+      !stepNames.every((name) => steps[name]) ||
+      !(body.code === null || typeof body.code === "string") ||
+      !(
+        body.appUrl === null ||
+        /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|[a-z0-9.-]+\.localhost)(?::\d+)?$/.test(
+          body.appUrl,
+        )
+      )
+    )
+      throw invalid();
+    for (const step of Object.values(steps))
+      if (
+        !only(step, ["status", "detail", "reason"]) ||
+        !["waiting", "working", "done", "blocked"].includes(step.status) ||
+        (step.status === "blocked") !== reasons.includes(step.reason) ||
+        (step.detail !== undefined &&
+          (step.detail.length > 120 || /\n|^\/|cm_test_rk_|sk_test_|whsec_/.test(step.detail)))
+      )
+        throw invalid();
+    // The page only ever opens a link this key has made.
+    const customer = [...state.customers.values()].find((item) => item.code === body.code);
+    if (body.code !== null && !customer) throw refuse(422, "invalid_request");
+    state.progress.push(body);
+    const friend = body.code ? newest(body.code) : undefined;
+    return {
+      projectName: "Fixture",
+      reward: state.reward,
+      appUrl: body.appUrl,
+      code: body.code,
+      customerName: customer?.name ?? null,
+      terminal: "running",
+      steps: {
+        ...steps,
+        payments: state.checks ? { ...steps.payments, status: "done" } : steps.payments,
+      },
+      referral: {
+        opened: state.opens > 0,
+        friendId: friend?.[0] ?? null,
+        status: friend?.[1].status ?? null,
+      },
+    };
+  }
+
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const text = Buffer.concat(chunks).toString();
+    const { pathname } = new URL(request.url, "http://fixture");
+    const key = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
+    state.requests.push({ method: request.method, path: pathname, text });
+    const send = (status, body) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    };
+    const failure = state.failures.find((item) => item.times > 0 && item.path.test(pathname));
+    if (failure) {
+      failure.times -= 1;
+      if (failure.how === "drop") return request.socket.destroy();
+      return send(failure.how, { error: { code: "service_unavailable", message: "fixture" } });
+    }
+    try {
+      if (request.method === "GET" && /^\/cli\/referrals\/rsr_[a-f0-9]{32}$/.test(pathname)) {
+        approveSetup(pathname.split("/").at(-1));
+        response.writeHead(200, { "content-type": "text/plain" });
+        return response.end("Connected. Go back to your terminal.");
+      }
+      if (!keyPattern.test(key)) throw refuse(401, "invalid_api_key");
+      if (request.method === "POST" && request.headers["content-type"] !== "application/json")
+        throw refuse(415, "invalid_request");
+      const body = text ? JSON.parse(text) : null;
+      if (pathname === "/api/cli/referrals") {
+        if (request.method === "POST") {
+          if (!only(body, ["projectName"]) || !body.projectName?.trim()) throw invalid();
+          const known = state.setups.get(key);
+          if (known && known.projectName !== body.projectName) throw refuse(409, "setup_conflict");
+          if (!known) {
+            const hash = createHash("sha256").update(key).digest("hex");
+            state.setups.set(key, {
+              requestId: `rsr_${hash.slice(0, 32)}`,
+              mode: "test",
+              projectName: body.projectName,
+              pairingCode: `${hash.slice(32, 36)}-${hash.slice(36, 40)}`.toUpperCase(),
+              expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+              status: "pending",
+              workspace: null,
+            });
+            const { ...first } = state.setups.get(key);
+            return send(200, { data: first });
+          }
+        }
+        return send(200, { data: setupAnswer(key) });
+      }
+      if (!state.keys.has(key)) throw refuse(401, "invalid_api_key");
+      if (pathname === "/api/cli/referrals/progress" && request.method === "POST")
+        return send(200, { data: progress(body) });
+      const path = /^\/api\/v1\/referrals(\/.*)?$/.exec(pathname);
+      if (!path) throw refuse(404, "not_found");
+      return send(200, { data: report(request.method, path[1] ?? "", body) });
+    } catch (error) {
+      return send(error.status ?? 400, {
+        error: { code: error.code ?? "invalid_request", message: "fixture", request_id: "req_1" },
+      });
+    }
+  });
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return {
+    url,
+    apiUrl: `${url}/api/v1`,
+    state,
+    fail,
+    approveSetup,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      }),
+  };
+}

@@ -30,7 +30,12 @@ const contained = (root, path) => {
 async function browserProbe() {
   const { default: assert } = await import("node:assert/strict");
   const { captureReferral } = await import("@commish/sdk/browser");
-  for (const name of ["@commish/sdk", "@commish/sdk/webhooks", "@commish/sdk/dist/browser.js"])
+  for (const name of [
+    "@commish/sdk",
+    "@commish/sdk/webhooks",
+    "@commish/sdk/referrals",
+    "@commish/sdk/dist/browser.js",
+  ])
     await assert.rejects(import(name), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
   const options = { publishableKey: "cm_test_pk_123456789012", applicationId: "app_123456789012" };
   assert.equal(await captureReferral(options), false);

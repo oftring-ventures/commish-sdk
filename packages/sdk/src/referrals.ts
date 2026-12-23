@@ -1,0 +1,656 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/** What a friend and the customer who shared each get. Both share one kind. */
+export type ReferralReward = {
+  kind: "months" | "dollars" | "credits" | "gigabytes" | "seats" | "other";
+  friendAmount: number;
+  customerAmount: number;
+  /** Only `other` has a name of its own. */
+  unitName: string | null;
+};
+export type ReferralRewardStatus = "waiting" | "review" | "earned" | "refunded" | "refused";
+export type ReferralOpen =
+  | { status: "found"; code: string; firstName: string | null; reward: ReferralReward }
+  | { status: "unknown_link" };
+export type ReferralJoin =
+  | { status: "joined" | "already_joined"; reward: ReferralReward }
+  | { status: "unknown_link" | "own_link" | "existing_customer"; reward: null };
+export type ReferralPayment =
+  | {
+      status: "recorded" | "already_recorded";
+      reward: { status: ReferralRewardStatus; waitsUntil: string };
+    }
+  | { status: "not_referred" };
+export type ReferralRefund = {
+  status: "reward_ended" | "reward_kept" | "no_reward" | "not_referred";
+};
+export type ReferralFriend = {
+  /** Null once the friend has been erased. */
+  friendId: string | null;
+  joinedAt: string;
+  status: "joined" | ReferralRewardStatus;
+  paidAt: string | null;
+  waitsUntil: string | null;
+  reward: ReferralReward;
+};
+export type ReferralCustomer =
+  | {
+      status: "found";
+      code: string;
+      reward: ReferralReward;
+      friendCount: number;
+      earned: {
+        kind: ReferralReward["kind"];
+        unitName: string | null;
+        amount: number;
+        rewards: number;
+      }[];
+      friends: ReferralFriend[];
+    }
+  | { status: "no_link" };
+
+export type ReferralsOptions = {
+  /** Defaults to COMMISH_REFERRALS_KEY. Without a key, nothing is reported. */
+  key?: string;
+  /** Includes /api/v1. Defaults to COMMISH_API_URL, then Commish itself. */
+  apiUrl?: string;
+  fetch?: typeof globalThis.fetch;
+  /** Where the functions that never throw say what went wrong. */
+  log?: (message: string) => void;
+};
+
+type Method = (...input: never[]) => unknown;
+/**
+ * The type of the fields given to `checkout`, letter for letter, so Stripe’s own types
+ * still accept them: “subscription” stays that word, and a list stays a plain list.
+ */
+export type CheckoutFields<T> = T extends unknown[] | Method
+  ? T
+  : T extends readonly unknown[]
+    ? { -readonly [K in keyof T]: CheckoutFields<T[K]> }
+    : T extends object
+      ? [Extract<T[keyof T], Method>] extends [never]
+        ? { [K in keyof T]: CheckoutFields<T[K]> }
+        : T
+      : T;
+
+/** The metadata on a subscription that names the friend who pays for it. */
+export const FRIEND_METADATA = "commish_friend";
+/** How long a browser remembers whose link it opened. */
+export const REFERRAL_COOKIE = "commish_referral";
+export const REFERRAL_COOKIE_SECONDS = 30 * 24 * 60 * 60;
+
+/** Never carries the key, or anything a server said beyond its error code. */
+export class ReferralsError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status = 0,
+    readonly requestId?: string,
+  ) {
+    super(`Commish referrals: ${code}`);
+    this.name = "ReferralsError";
+  }
+}
+
+// The parts of Stripe this reads, so an app can pass its own client of any version.
+type StripeReader = {
+  invoices: { retrieve(id: string): Promise<unknown> };
+  charges?: { retrieve(id: string): Promise<unknown> };
+  invoicePayments?: { list(params: never): Promise<{ data: unknown[] }> };
+  subscriptions?: {
+    list(params: never): Promise<{ data: unknown[] }>;
+    search?(params: never): Promise<{ data: unknown[] }>;
+  };
+};
+type Limits = { attempts: number; attemptMs: number; totalMs: number };
+type Fields = Record<string, unknown>;
+
+const keyPattern = /^cm_(test|live)_rk_[A-Za-z0-9_-]{32,128}$/;
+const idPattern = /^[A-Za-z0-9._:-]{1,200}$/;
+const codePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const patient: Limits = { attempts: 3, attemptMs: 5_000, totalMs: 12_000 };
+// Someone is waiting for a page: sign-up, checkout, a friend's page.
+const brisk: Limits = { attempts: 3, attemptMs: 2_000, totalMs: 5_000 };
+// A checkout is waiting. Almost everyone in one has nothing to do with a referral.
+const once: Limits = { attempts: 1, attemptMs: 1_500, totalMs: 1_500 };
+/** Someone whose cookie names a link has a join or a reward to lose, so one more try. */
+const twice: Limits = { attempts: 2, attemptMs: 1_500, totalMs: 3_000 };
+/** How long checkouts leave Commish alone after it couldn't answer one. */
+const pauseMs = 30_000;
+const DAY = 86_400_000;
+const record = (value: unknown): value is Fields =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const fields = (value: unknown): Fields => (record(value) ? value : {});
+const idOf = (value: unknown): string | null =>
+  typeof value === "string"
+    ? value
+    : record(value) && typeof value.id === "string"
+      ? value.id
+      : null;
+const validCode = (value: unknown): value is string =>
+  typeof value === "string" && value.length >= 3 && value.length <= 40 && codePattern.test(value);
+
+function parsed(text: string): Fields {
+  try {
+    return fields(JSON.parse(text));
+  } catch {
+    return {};
+  }
+}
+function externalId(value: unknown): string {
+  // An email address doesn't fit, so one can't be sent by mistake.
+  if (typeof value !== "string" || !idPattern.test(value)) throw new ReferralsError("invalid_id");
+  return value;
+}
+function addMonths(from: number, months: number): number {
+  const date = new Date(from);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months);
+  const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, last));
+  return date.getTime();
+}
+async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ReferralsError("timeout")), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The friend a subscription's metadata names, in current and older invoice shapes. */
+function invoiceFriend(invoice: Fields): string | null {
+  const details =
+    fields(invoice.parent).subscription_details ?? invoice.subscription_details ?? undefined;
+  const friend = fields(fields(details).metadata)[FRIEND_METADATA];
+  return typeof friend === "string" && idPattern.test(friend) ? friend : null;
+}
+
+/**
+ * Whether the friend paid with the card of the customer who shared. This is the
+ * one place that decides it. It compares nothing: every payment reports false.
+ */
+function paidWithSameCard(_invoice: Fields): boolean {
+  return false;
+}
+
+export class Referrals {
+  private lastCheck = Number.NEGATIVE_INFINITY;
+  private pausedUntil = 0;
+
+  constructor(private readonly options: ReferralsOptions = {}) {}
+
+  private get key(): string {
+    return this.options.key ?? process.env.COMMISH_REFERRALS_KEY ?? "";
+  }
+
+  /** Null without a usable key: the app runs as if referrals weren't there. */
+  get mode(): "test" | "live" | null {
+    return (keyPattern.exec(this.key)?.[1] as "test" | "live" | undefined) ?? null;
+  }
+
+  reward(): Promise<{ mode: "test" | "live"; reward: ReferralReward | null }> {
+    return this.request("GET", "");
+  }
+
+  /** A customer's own link. The same customer always gets the same code. */
+  async link(input: {
+    customerId: string;
+    name?: string | null;
+  }): Promise<{ code: string; created: boolean }> {
+    const name = input.name?.trim();
+    const link = await this.request<{ code: string; created: boolean }>("POST", "/links", {
+      customerId: externalId(input.customerId),
+      // An app without a name often falls back to the email address. It stays here.
+      ...(name && !name.includes("@") ? { name } : {}),
+    });
+    // It becomes part of an address, so nothing else may stand in its place.
+    if (!validCode(link.code)) throw new ReferralsError("invalid_response");
+    return link;
+  }
+
+  /** Counts one opening, and answers what the friend's page shows. */
+  open(code: string): Promise<ReferralOpen> {
+    return this.request("POST", "/opens", { code }, brisk);
+  }
+
+  async joined(input: { code: string; friendId: string }): Promise<ReferralJoin> {
+    return this.request(
+      "POST",
+      "/friends",
+      { code: input.code, friendId: externalId(input.friendId) },
+      brisk,
+    );
+  }
+
+  async payment(input: {
+    friendId: string;
+    paymentId: string;
+    paidAt: Date | string;
+    sameCard: boolean;
+  }): Promise<ReferralPayment> {
+    return this.request("POST", "/payments", {
+      friendId: externalId(input.friendId),
+      paymentId: externalId(input.paymentId),
+      paidAt: new Date(input.paidAt).toISOString(),
+      sameCard: input.sameCard,
+    });
+  }
+
+  /** Only for a payment refunded in full. */
+  async refund(input: { friendId: string; paymentId: string }): Promise<ReferralRefund> {
+    return this.request("POST", "/refunds", {
+      friendId: externalId(input.friendId),
+      paymentId: externalId(input.paymentId),
+    });
+  }
+
+  async customer(customerId: string): Promise<ReferralCustomer> {
+    const path = `/customers/${externalId(customerId)}`;
+    const customer = await this.request<ReferralCustomer>("GET", path, undefined, brisk);
+    if (customer.status === "found" && !validCode(customer.code))
+      throw new ReferralsError("invalid_response");
+    return customer;
+  }
+
+  /** Erases one person who asks, whether they shared, joined or both. */
+  async erase(customerId: string): Promise<{ status: "erased" | "not_found" }> {
+    return this.request("DELETE", `/customers/${externalId(customerId)}`);
+  }
+
+  /**
+   * The cookie value that remembers whose link was opened, and when. Null when the
+   * code can't exist or there is no key. Opening the same link again keeps the
+   * first time, so someone who signed up in between still counts as new.
+   */
+  remember(code: string, current?: string | null): string | null {
+    const wanted = code.toLowerCase();
+    if (!this.mode || !validCode(wanted)) return null;
+    if (current && this.recall(current)?.code === wanted) return current;
+    const body = `${wanted}.${Math.floor(Date.now() / 1000)}`;
+    return `${body}.${this.sign(body)}`;
+  }
+
+  /** Reads that cookie. A value this app didn't write, or a stale one, is null. */
+  recall(value: string | null | undefined): { code: string; openedAt: number } | null {
+    if (!this.mode || !value || value.length > 200) return null;
+    const [code = "", seconds = "", signature = "", ...rest] = value.split(".");
+    if (rest.length || !validCode(code) || !/^[0-9]{1,12}$/.test(seconds)) return null;
+    const expected = Buffer.from(this.sign(`${code}.${seconds}`));
+    const given = Buffer.from(signature);
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+    const openedAt = Number(seconds) * 1000;
+    if (openedAt + REFERRAL_COOKIE_SECONDS * 1000 < Date.now()) return null;
+    return { code, openedAt };
+  }
+
+  /**
+   * Reports a new customer who came from a link. Never throws, and gives up after
+   * five seconds, so it can't stop a sign-up. `done` is false when Commish couldn't
+   * be reached: keep the cookie, and the next call tries again.
+   */
+  async signedUp(input: {
+    cookie: string | null | undefined;
+    friendId: string;
+    createdAt: Date | string | number | null | undefined;
+  }): Promise<{ done: boolean; status: ReferralJoin["status"] | "no_link" | "unavailable" }> {
+    if (!this.mode || !input.cookie) return { done: false, status: "no_link" };
+    try {
+      const came = this.cameFrom(input.cookie, input.createdAt);
+      if (came.code === null) return { done: true, status: came.status };
+      const { status } = await this.joined({ code: came.code, friendId: input.friendId });
+      return { done: true, status };
+    } catch (error) {
+      this.report("A friend’s sign-up wasn’t reported", error);
+      return { done: false, status: "unavailable" };
+    }
+  }
+
+  /** The link a cookie names, if this account was made after opening it. */
+  private cameFrom(
+    cookie: string,
+    createdAt: Date | string | number | null | undefined,
+  ): { code: string } | { code: null; status: "no_link" | "existing_customer" } {
+    const opened = this.recall(cookie);
+    if (!opened) return { code: null, status: "no_link" };
+    const created = createdAt == null ? Number.NaN : new Date(createdAt).getTime();
+    // Someone who already had an account isn't a friend who joined. Five seconds
+    // cover a database whose clock runs a little behind the app's.
+    return created + 5_000 >= opened.openedAt
+      ? { code: opened.code }
+      : { code: null, status: "existing_customer" };
+  }
+
+  /**
+   * The Checkout Session fields for a subscription, with what a referred friend
+   * needs added: metadata that names them, and their free months as a trial. Fields
+   * the app set stay. A trial of the app's own comes first and the free months
+   * follow it. Anyone Commish says isn't a friend gets back exactly what was passed in.
+   * Never throws.
+   *
+   * The months are for a first subscription only, so they need the app's Stripe
+   * client to confirm it. Commish is asked once, for a second and a half at most, and
+   * not at all for thirty seconds after it couldn't answer. Without an answer the
+   * metadata is added for anyone, so that a friend's payment still counts, and no month.
+   *
+   * `joining` sends a join that didn't get through at sign-up, with that same question.
+   * With its cookie there are two tries, within three seconds. `done` is called
+   * when the cookie is no longer needed.
+   */
+  async checkout<const T extends object = Fields>(
+    userId: string,
+    params: T = {} as T,
+    stripe?: unknown,
+    joining?: {
+      cookie: string | null | undefined;
+      createdAt: Date | string | number | null | undefined;
+      done?: () => void;
+    },
+  ): Promise<CheckoutFields<T>> {
+    const given = params as Fields;
+    const unchanged = params as CheckoutFields<T>;
+    if (!this.mode || (given.mode !== undefined && given.mode !== "subscription")) return unchanged;
+    let reward: ReferralReward | null = null;
+    const cookie = joining?.cookie;
+    const referred = this.recall(cookie) !== null;
+    try {
+      const code = cookie ? this.cameFrom(cookie, joining.createdAt).code : null;
+      const friend = await this.friendAtCheckout(userId, code, referred ? twice : once);
+      if (cookie)
+        try {
+          joining.done?.();
+        } catch {
+          // The cookie stays, and the same answer comes next time.
+        }
+      if (!friend.reward) return unchanged;
+      reward = friend.reward;
+    } catch (error) {
+      this.report("A checkout went on without an answer about a referral", error);
+      // This may be a friend, on any device. Named, their payment still counts, and
+      // for everyone else Commish answers it with “not_referred” and records nothing.
+      if (!idPattern.test(userId)) return unchanged;
+    }
+    const data = fields(given.subscription_data);
+    const next: Fields = {
+      ...data,
+      metadata: { [FRIEND_METADATA]: userId, ...fields(data.metadata) },
+    };
+    // Stripe refuses a trial beside a fixed billing date, which would stop the sale.
+    if (reward?.kind === "months" && data.billing_cycle_anchor !== undefined)
+      this.report("A friend’s free month was left out", new ReferralsError("billing_cycle_anchor"));
+    else if (reward?.kind === "months")
+      try {
+        const reader = stripe as StripeReader | undefined;
+        if (await isFirstSubscription(userId, idOf(given.customer), reader))
+          Object.assign(next, trialWith(reward.friendAmount, data));
+      } catch (error) {
+        this.report("A friend’s free month was left out", error);
+      }
+    else if (reward?.kind === "dollars")
+      this.report(
+        "A friend’s dollars off were left out of checkout",
+        new ReferralsError("dollars"),
+      );
+    return { ...given, subscription_data: next } as CheckoutFields<T>;
+  }
+
+  private async friendAtCheckout(
+    friendId: string,
+    code: string | null,
+    limits: Limits,
+  ): Promise<ReferralJoin> {
+    if (Date.now() < this.pausedUntil) throw new ReferralsError("recently_unavailable");
+    // No link has the code "-", so it only ever finds someone who already joined.
+    const body = { code: code ?? "-", friendId: externalId(friendId) };
+    try {
+      return await this.request("POST", "/friends", body, limits);
+    } catch (error) {
+      if (isOutage(error)) this.pausedUntil = Date.now() + pauseMs;
+      throw error;
+    }
+  }
+
+  /**
+   * Reads one event the app has already verified, and reports a friend's payment
+   * or full refund. Pass the app's Stripe client, which a refund needs: Stripe
+   * sends no invoice with it. Never throws, so the webhook still answers.
+   *
+   * The invoice's ID names the payment, because both events lead to it. What isn't
+   * counted is logged with the event's ID, never with an ID of a person.
+   */
+  async stripeEvent(event: unknown, stripe?: unknown): Promise<void> {
+    const { id, type, livemode, created, data } = fields(event);
+    // Test money must never earn a Live reward, or the other way round.
+    if (!this.mode || (livemode === true) !== (this.mode === "live")) return;
+    const check = this.heardFromStripe();
+    const eventId = typeof id === "string" && /^evt_[A-Za-z0-9_]{1,200}$/.test(id) ? id : undefined;
+    try {
+      const object = fields(fields(data).object);
+      let answer: { status: string } | undefined;
+      if (type === "invoice.paid" || type === "invoice.payment_succeeded")
+        answer = await this.paidInvoice(object, typeof created === "number" ? created : null);
+      else if (type === "charge.refunded" && object.refunded === true)
+        answer = await this.refundedCharge(object, stripe as StripeReader | undefined);
+      if (answer?.status === "not_referred")
+        this.report(
+          "A Stripe event is from a customer who isn’t known as a referred friend. If nobody sent them, there’s nothing to do",
+          new ReferralsError("not_referred"),
+          eventId,
+        );
+    } catch (error) {
+      this.report("A Stripe event wasn’t reported. Resend it in Stripe", error, eventId);
+    }
+    await check;
+  }
+
+  private async paidInvoice(invoice: Fields, created: number | null) {
+    const friendId = invoiceFriend(invoice);
+    const paymentId = idOf(invoice);
+    if (!friendId || !paymentId || !(Number(invoice.amount_paid) > 0)) return;
+    const paid = fields(invoice.status_transitions).paid_at ?? created;
+    return this.payment({
+      friendId,
+      paymentId,
+      paidAt: new Date(typeof paid === "number" ? paid * 1000 : Date.now()),
+      sameCard: paidWithSameCard(invoice),
+    });
+  }
+
+  private async refundedCharge(charge: Fields, stripe: StripeReader | undefined) {
+    if (!stripe) throw new ReferralsError("stripe_client_required");
+    const invoiceId = await within(chargeInvoice(charge, stripe), 8_000);
+    if (!invoiceId) return;
+    const friendId = invoiceFriend(
+      fields(await within(stripe.invoices.retrieve(invoiceId), 8_000)),
+    );
+    return friendId ? this.refund({ friendId, paymentId: invoiceId }) : undefined;
+  }
+
+  /** Lets the setup page see that Stripe reaches this app. Test only. */
+  private async heardFromStripe() {
+    if (this.mode !== "test" || Date.now() - this.lastCheck < 60_000) return;
+    this.lastCheck = Date.now();
+    await this.request("POST", "/checks", { check: "payments" }, brisk).catch((error) =>
+      this.report("A Stripe event wasn’t noted", error),
+    );
+  }
+
+  private sign(body: string): string {
+    return createHmac("sha256", this.key)
+      .update(`referral-link:${body}`)
+      .digest("base64url")
+      .slice(0, 32);
+  }
+
+  private report(what: string, error: unknown, eventId?: string) {
+    const code = error instanceof ReferralsError ? error.code : "stripe_unavailable";
+    try {
+      (this.options.log ?? console.error)(
+        `Commish: ${what} (${[code, eventId].filter(Boolean).join(", ")}).`,
+      );
+    } catch {
+      // A broken logger must not break a sign-up either.
+    }
+  }
+
+  // Every report can be sent twice without changing anything, so all are retried.
+  private async request<T>(
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    body?: object,
+    limits: Limits = patient,
+  ): Promise<T> {
+    const key = this.key;
+    if (!key) throw new ReferralsError("missing_key");
+    if (!keyPattern.test(key)) throw new ReferralsError("invalid_key");
+    const base = apiBase(this.options.apiUrl ?? process.env.COMMISH_API_URL);
+    const deadline = Date.now() + limits.totalMs;
+    for (let attempt = 1; ; attempt += 1) {
+      let failure: ReferralsError;
+      let wait = 200 * 3 ** (attempt - 1);
+      try {
+        const response = await (this.options.fetch ?? fetch)(`${base}/referrals${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${key}`,
+            accept: "application/json",
+            ...(body ? { "content-type": "application/json" } : {}),
+          },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+          redirect: "error",
+          cache: "no-store",
+          signal: AbortSignal.timeout(
+            Math.max(1, Math.min(limits.attemptMs, deadline - Date.now())),
+          ),
+        });
+        // A connection that stalls or breaks here counts as no answer, like one that never opened.
+        const answer = parsed(await response.text());
+        if (response.ok && record(answer.data)) return answer.data as T;
+        const code = fields(answer.error).code;
+        const requestId = fields(answer.error).request_id;
+        failure = new ReferralsError(
+          typeof code === "string" && /^[a-z_]{1,64}$/.test(code)
+            ? code
+            : response.ok
+              ? "invalid_response"
+              : "request_failed",
+          response.status,
+          typeof requestId === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(requestId)
+            ? requestId
+            : undefined,
+        );
+        if (response.status !== 429 && response.status < 500 && !response.ok) throw failure;
+        const after = Number(response.headers.get("retry-after"));
+        if (after > 0) wait = Math.max(wait, after * 1000);
+      } catch (error) {
+        if (error instanceof ReferralsError) throw error;
+        // The cause can hold the address and headers of the request, so it stays out.
+        failure = new ReferralsError("unreachable");
+      }
+      if (attempt >= limits.attempts || Date.now() + wait >= deadline) throw failure;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
+/** No answer, or one that says to come back later. A refusal is about one request only. */
+function isOutage(error: unknown): boolean {
+  if (!(error instanceof ReferralsError)) return false;
+  return error.code === "unreachable" || error.status === 429 || error.status >= 500;
+}
+
+/**
+ * Whether Stripe confirms that a friend has never had a subscription, by the customer
+ * and by the name an earlier checkout gave it. Throws when Stripe can't say.
+ */
+async function isFirstSubscription(
+  friendId: string,
+  customer: string | null,
+  stripe: StripeReader | undefined,
+): Promise<boolean> {
+  const subscriptions = stripe?.subscriptions;
+  if (!subscriptions?.search) throw new ReferralsError("stripe_client_required");
+  const [own, named] = await within(
+    Promise.all([
+      customer
+        ? subscriptions.list({ customer, status: "all", limit: 1 } as never)
+        : { data: [] as unknown[] },
+      subscriptions.search({
+        query: `metadata["${FRIEND_METADATA}"]:"${friendId}"`,
+        limit: 100,
+      } as never),
+    ]),
+    4_000,
+  );
+  // Stripe's search doesn't tell "aB" from "Ab", and an ID can.
+  const theirs = (item: unknown) => fields(fields(item).metadata)[FRIEND_METADATA] === friendId;
+  return own.data.length === 0 && !named.data.some(theirs);
+}
+
+/**
+ * The trial with the free months after the app's own. Whole days rather than a moment,
+ * so a checkout that is tried again asks Stripe for the same thing. Two years at most,
+ * which is what Stripe allows.
+ */
+function trialWith(months: number, data: Fields): Fields {
+  const today = Math.floor(Date.now() / DAY) * DAY;
+  if (typeof data.trial_end === "number") {
+    const latest = Date.now() + 730 * DAY;
+    for (let count = Math.min(months, 24); count > 0; count -= 1) {
+      const end = addMonths(data.trial_end * 1000, count);
+      if (end <= latest) return { trial_end: end / 1000 };
+    }
+    return {};
+  }
+  const own = typeof data.trial_period_days === "number" ? data.trial_period_days : 0;
+  const start = today + own * DAY;
+  const free = (addMonths(start, Math.min(months, 24)) - start) / DAY;
+  return { trial_period_days: Math.min(own + free, 730) };
+}
+
+async function chargeInvoice(charge: Fields, stripe: StripeReader): Promise<string | null> {
+  // Before March 2025 a charge named its invoice. Since then, Stripe lists the link.
+  const named = idOf(charge.invoice);
+  if (named) return named;
+  const intent = idOf(charge.payment_intent);
+  if (!intent) return null;
+  if (stripe.invoicePayments) {
+    const { data } = await stripe.invoicePayments.list({
+      payment: { type: "payment_intent", payment_intent: intent },
+      limit: 1,
+    } as never);
+    return idOf(fields(data[0]).invoice);
+  }
+  // An older client still gets the older shape when it asks for itself.
+  const id = idOf(charge);
+  return id && stripe.charges ? idOf(fields(await stripe.charges.retrieve(id)).invoice) : null;
+}
+
+function apiBase(value = "https://app.commish.sh/api/v1"): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ReferralsError("invalid_api_url");
+  }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !(url.protocol === "https:" || (url.protocol === "http:" && local))
+  )
+    throw new ReferralsError("invalid_api_url");
+  return url.href.replace(/\/$/, "");
+}
+
+/** One per app. Reads the key when it's used, so a build without one still works. */
+export const createReferrals = (options?: ReferralsOptions) => new Referrals(options);
