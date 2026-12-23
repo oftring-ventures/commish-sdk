@@ -17,7 +17,10 @@ Pages is not a checkout or discount engine. The button goes to your existing sho
 
 ## Install
 
-Use Node 22 or later, `@commish/sdk` and `@commish/next` from the same minor version (0.6.x), Next >=16.4.6 <17, and React >=19.2.8 <20. Existing non-Pages integrations remain optional and unchanged.
+Use Node 22 or later, Next >=16.4.6 <17, and React >=19.2.8 <20.
+Install `@commish/sdk` and `@commish/next` from the same minor version.
+The [Next.js adapter README](../README.md) shows the matching pair for this release.
+Existing non-Pages integrations remain optional and unchanged.
 
 ```sh
 pnpm exec commish-next pages init --dry-run --json
