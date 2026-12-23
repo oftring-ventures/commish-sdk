@@ -21,6 +21,7 @@ export function stripeAccount() {
     balance: [],
     prices: new Map(),
     disputes: [],
+    notes: [],
     /** Answers kept by idempotency key, as Stripe does for a day. */
     answers: new Map(),
     asked: [],
@@ -97,6 +98,7 @@ export function stripeAccount() {
   function regularLine({ id: item, amount, price }, off, taxed) {
     const tax = Math.round(((amount - off) * taxed) / 100);
     return {
+      id: id("il"),
       amount,
       discount_amounts: [{ amount: off }],
       parent: { subscription_item_details: { subscription_item: item, proration: false } },
@@ -108,6 +110,7 @@ export function stripeAccount() {
     };
   }
   const prorated = (amount) => ({
+    id: id("il"),
     amount,
     discount_amounts: [],
     parent: {
@@ -134,11 +137,19 @@ export function stripeAccount() {
   /**
    * A paid invoice for the subscription as it is now, with the charge that paid it. A
    * card of null was no card at all. `amount` is what was charged when that differs:
-   * the rest was off, or came from `credit`. `lines` stand in for the regular ones.
+   * the rest was off, or came from `credit`. `lines` stand in for the regular ones. `at`
+   * is when it was paid, in seconds.
    */
   function pay(
     subscription,
-    { amount, card = "card_a", credit = 0, lines = linesOf(subscription), ...more } = {},
+    {
+      amount,
+      card = "card_a",
+      credit = 0,
+      lines = linesOf(subscription),
+      at = 1_800_000_000 + count,
+      ...more
+    } = {},
   ) {
     if (amount !== undefined) {
       lines = lines.slice(0, 1);
@@ -153,7 +164,7 @@ export function stripeAccount() {
       status: "paid",
       amount_paid: bill.total - credit,
       customer: subscription.customer,
-      status_transitions: { paid_at: 1_800_000_000 + count },
+      status_transitions: { paid_at: at },
       parent: {
         subscription_details: { subscription: subscription.id, metadata: subscription.metadata },
       },
@@ -169,6 +180,7 @@ export function stripeAccount() {
     const made = {
       id: id("ch"),
       object: "charge",
+      created: invoice.status_transitions.paid_at,
       amount,
       amount_refunded: 0,
       refunded: false,
@@ -189,6 +201,25 @@ export function stripeAccount() {
   function refund(charge, amount = charge.amount) {
     charge.amount_refunded += amount;
     charge.refunded = charge.amount_refunded === charge.amount;
+  }
+  /**
+   * A credit note for a paid invoice: so much back to the card, as credit, and in some
+   * other way. Stripe adds all of it up on the invoice, and the card's part on the charge.
+   */
+  function creditNote(invoice, { card = 0, credit = 0, outside = 0 }) {
+    if (card) refund(chargeOf(invoice.id), card);
+    const own = state.invoices.get(invoice.id);
+    own.post_payment_credit_notes_amount =
+      (own.post_payment_credit_notes_amount ?? 0) + card + credit + outside;
+    state.notes.push({
+      id: id("cn"),
+      object: "credit_note",
+      invoice: invoice.id,
+      status: "issued",
+      amount: card + credit + outside,
+      out_of_band_amount: outside || null,
+      customer_balance_transaction: credit ? { id: id("cbtxn"), amount: -credit } : null,
+    });
   }
   /** Disputes a charge, or moves its dispute on. `disputed` stays true for good. */
   function dispute(charge, status) {
@@ -272,6 +303,23 @@ export function stripeAccount() {
       prices: {
         retrieve: method("prices.retrieve", (key) => known(state.prices, key, "price")),
       },
+      creditNotes: {
+        list: method("creditNotes.list", (query) =>
+          page(
+            state.notes
+              .filter(({ invoice }) => invoice === query.invoice)
+              .map(({ customer_balance_transaction: entry, ...rest }) => ({
+                ...rest,
+                customer_balance_transaction: query.expand?.includes(
+                  "data.customer_balance_transaction",
+                )
+                  ? entry
+                  : (entry?.id ?? null),
+              })),
+            query,
+          ),
+        ),
+      },
       disputes: {
         list: method("disputes.list", (query) =>
           page(
@@ -322,7 +370,16 @@ export function stripeAccount() {
           const subscription = known(state.subscriptions, params.subscription, "subscription");
           if (subscription.customer !== params.customer || params.preview_mode !== "recurring")
             throw refused("parameter_invalid", "preview");
-          return bill(billOf(subscription, linesOf(subscription)));
+          // It only holds what is billed next, so the items with the shortest time.
+          const days = ({ price: { recurring } }) =>
+            ({ day: 1, week: 7, month: 30, year: 365 })[recurring.interval] *
+            recurring.interval_count;
+          const soonest = Math.min(...subscription.items.data.map(days));
+          const next = subscription.items.data.filter((item) => days(item) === soonest);
+          const lines = linesOf({ ...subscription, items: { data: next } });
+          const preview = { id: id("upcoming_in"), ...billOf(subscription, lines) };
+          state.lines.set(preview.id, lines);
+          return bill(preview);
         }),
       },
       charges: {
@@ -371,6 +428,7 @@ export function stripeAccount() {
     charge,
     chargeOf,
     refund,
+    creditNote,
     dispute,
   };
 }

@@ -638,7 +638,7 @@ response is sent and at most about once a minute.
 
 | Reward | A friend, when they join | A customer who shared, 30 days after the friend pays |
 | --- | --- | --- |
-| Months | A free trial at their first Checkout | Nothing. Your log says so |
+| Months | A free trial at their first Checkout | Credit on their Stripe balance, for what that many months cost them |
 | Dollars | Nothing. Your log says so | Credit in US dollars on their Stripe balance |
 | Credits, gigabytes, seats, your own unit | Your `giveReward` | Your `giveReward` |
 
@@ -647,6 +647,16 @@ payment. Refunded in full or lost in a dispute, it earns nothing. While a disput
 open, or Stripe can't be asked, the reward waits. Any refund you report ends a reward for
 as long as it hasn't been given. What was given stays.
 
+A month is worth the lowest price the customer paid for one from the day their friend paid
+until now, or today's price if that is lower. A payment that was refunded or is disputed
+doesn't count.
+
+So nobody can make a reward bigger by adding seats for a while, whatever they pay for them.
+Your app reads this from the subscription's invoices, with tax and after discounts,
+starting with the one that was in force when the friend paid. Parts of a month don't
+count. An invoice that was paid from credit does, and one that was partly refunded or
+credited counts for the rest.
+
 For the last row you write two functions in `lib/referrals.ts`. `giveReward` gives
 someone their reward, and `rewardGiven` answers whether it did so before. Both get a
 `giftId`. A reward can be handed out twice, when a server stops halfway for example, so
@@ -654,7 +664,7 @@ save that ID in the same step as the reward and never add one twice.
 
 What this writes to your Stripe account:
 
-- one customer balance transaction for each reward in dollars. Its metadata
+- one customer balance transaction for each reward in months or dollars. Its metadata
   holds `commish_gift` and, in `commish_reward`, what it was for. Leave `commish_gift`
   in place: it is how your app knows that the credit was given.
 - `commish_friend`, with your own ID for the friend, in their subscription's metadata.
@@ -679,10 +689,18 @@ What this writes to your Stripe account:
   customer, and keeping the customer ID with each user prevents that. With
   Supabase it needs a secret key in your environment. Without one, or without a login
   the command knows, you write that function. Until you do, nothing is compared, and no
-  customer gets dollars.
+  customer gets months or dollars.
+- A reward in months waits until the customer has an active subscription with a paid
+  invoice above zero. One that is ending, paused, past due or free doesn't count, nor
+  does a trial before the first payment. If every invoice they paid is newer than their
+  friend's payment, it waits until the first is 30 days old, except in Test. Of several
+  subscriptions, the oldest paid one decides, and what is billed by use isn't counted.
+  One that bills a part monthly and another part yearly has no single price for a month,
+  so the reward waits, and your log says so.
 - A reward in dollars waits for a subscription in US dollars that goes on, unless the
-  customer paid you in dollars before. It also waits while the customer can't be found in
-  Stripe. Other rewards wait for nothing. Your app tries again at least once a day.
+  customer paid you in dollars before. Months and dollars also wait while the customer
+  can't be found in Stripe. Other rewards wait for nothing. Your app tries again at least
+  once a day.
 - Credit that was given is found by its ID on the customer's balance. If Stripe's answer
   was lost, and before the next try, over a day later, that person got another email
   address or Stripe customer, it isn't found and they can get it twice. Keeping Stripe's
@@ -714,11 +732,13 @@ and Stripe's own log of requests names it.
 
 | Permission | Access | For |
 | --- | --- | --- |
-| Subscriptions | Read | Confirming a first subscription, and its currency |
-| Invoices | Read | Finding payments, and what became of them |
+| Subscriptions | Read | Confirming a first subscription, and what a month costs |
+| Invoices | Write | Finding payments, and previewing a regular bill. Nothing is changed |
 | Customers, including their balance | Write | Finding the customer who shared, and giving them credit |
 | Payment Methods | Read | Seeing their saved cards |
+| Prices | Read | Seeing how long what they paid for lasts |
 | Disputes | Read | Seeing how a dispute about a payment ended |
+| Credit Notes | Read | Seeing how much of a payment went back in another way than to the card |
 | Payment Intents, Charges | Read | Seeing which card paid, and whether it was refunded |
 | Subscriptions | Write, in Test only | Letting the command end the free month early |
 

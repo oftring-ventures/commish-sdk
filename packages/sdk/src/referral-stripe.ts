@@ -7,6 +7,8 @@ export type StripeReader = {
   invoices: {
     retrieve(id: string): Promise<unknown>;
     list?(params: never): Listed;
+    createPreview?(params: never): Promise<unknown>;
+    listLineItems?(id: string, params: never): Listed;
   };
   charges?: { retrieve(id: string): Promise<unknown> };
   customers?: {
@@ -16,6 +18,8 @@ export type StripeReader = {
     listBalanceTransactions(id: string, params: never): Listed;
     createBalanceTransaction(id: string, params: never, options: never): Promise<unknown>;
   };
+  prices?: { retrieve(id: string): Promise<unknown> };
+  creditNotes?: { list(params: never): Listed };
   disputes?: { list(params: never): Listed };
   invoicePayments?: { list(params: never): Listed };
   paymentIntents?: { retrieve(id: string, params: never): Promise<unknown> };
