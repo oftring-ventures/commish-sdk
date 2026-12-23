@@ -16,7 +16,7 @@ import management from "../packages/sdk/bin/management-catalog.json" with { type
 
 test("management discovery retains its separate authority and fixed operations", () => {
   assert.equal(management.protocol, "commish-management-v1");
-  assert.equal(Object.keys(management.operations).length, 27);
+  assert.equal(Object.keys(management.operations).length, 34);
   // The snapshot covers the workspace realm, every operation of it the server lists.
   assert.deepEqual(management.operations["destinations.set_primary"], {
     method: "POST",
@@ -45,6 +45,24 @@ test("management discovery retains its separate authority and fixed operations",
     { method: "GET", scope: "resources.read", fields: ["limit", "cursor", "active"], maximum: 20 },
   );
   assert.equal(management.operations["programs.rehearse"].scope, "programs.write");
+  // Reports read the workspace's results and money, and nothing under the scope writes.
+  assert.deepEqual(
+    Object.entries(management.operations)
+      .filter(([, op]) => op.scope === "reports.read")
+      .map(([name, op]) => `${op.method} ${name}`),
+    [
+      "GET activity.get",
+      "GET partners.list",
+      "GET commissions.totals",
+      "GET balance.get",
+      "GET payouts.list",
+      "GET deposits.list",
+      "GET statement.list",
+    ],
+  );
+  const scopes = new Set(Object.values(management.operations).map((op) => op.scope));
+  assert.deepEqual(new Set(management.grantInput.properties.scopes.items.enum), scopes);
+  assert.equal(management.grantInput.properties.scopes.maxItems, scopes.size);
   assert.equal(management.authorization.integrationKeysAccepted, false);
   assert.equal(management.authorization.automationReadOnly, true);
   for (const op of Object.values(management.operations)) {

@@ -130,7 +130,7 @@ export function createSetupSession(
       /^[a-f0-9]{64}$/.test(onboarding.challengeHash) &&
       Array.isArray(onboarding.scopes) &&
       onboarding.scopes.length > 0 &&
-      onboarding.scopes.length <= 14 &&
+      onboarding.scopes.length <= 15 &&
       new Set(onboarding.scopes).size === onboarding.scopes.length &&
       onboarding.scopes.every(
         (scope) => typeof scope === "string" && /^[a-z]+\.(read|write|replay)$/.test(scope),

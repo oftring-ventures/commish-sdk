@@ -218,11 +218,66 @@ test("onboarding requests Test writes for a day and refuses anything wider befor
       /invalid_response|authorization_context_mismatch/,
     );
 });
-test("automation writes, implicit LIVE and app-scoped workspace webhooks fail before network", async (t) => {
+test("read-only automation holds reports for the workspace and pages through them", async (t) => {
+  const root = directory(t);
+  const login = await executeAuth(
+    [
+      "login",
+      "--workspace",
+      proposal.workspaceId,
+      "--workspace-scope",
+      "--scopes",
+      "reports.read",
+      "--automation",
+      "--expires-in",
+      "2592000",
+      "--mode",
+      "live",
+    ],
+    {
+      root,
+      env: {},
+      fetcher: async (_url, init) => respond(grantFor(JSON.parse(init.body))),
+    },
+  );
+  assert.deepEqual(login.grant.scopes, ["reports.read"]);
+  assert.equal(login.grant.applicationId, null);
+  const seen = [];
+  const read = (args, result) =>
+    executeManagement([...args, "--mode", "live", "--auth-file", login.authorizationFile], {
+      root,
+      env: {},
+      fetcher: async (url) => {
+        seen.push(`${new URL(url).pathname.split("/").at(-1)}${new URL(url).search}`);
+        return envelope(args[0], result(seen.length), { applicationId: null, mode: "live" });
+      },
+    });
+  const statement = await read(["statement.list", "--limit", "1", "--all"], (call) => ({
+    items: [{ commissionId: `com_${call}` }],
+    nextCursor: call === 1 ? "1766397600123456_com_1" : null,
+  }));
+  assert.deepEqual(statement.data, [{ commissionId: "com_1" }, { commissionId: "com_2" }]);
+  assert.equal(statement.complete, true);
+  await read(
+    ["activity.get", "--query", "days=90", "--query", "creatorId=cr_123456789012"],
+    () => ({ days: 90 }),
+  );
+  assert.deepEqual(seen, [
+    "statement.list?limit=1",
+    "statement.list?limit=1&cursor=1766397600123456_com_1",
+    "activity.get?days=90&creatorId=cr_123456789012",
+  ]);
+  await assert.rejects(
+    read(["activity.get", "--query", "days=31"], () => assert.fail("Unexpected request")),
+    /invalid_arguments/,
+  );
+});
+test("automation writes, implicit LIVE and app-scoped workspace webhooks and reports fail before network", async (t) => {
   const root = directory(t);
   for (const args of [
     ["--automation", "--scopes", "credentials.write"],
     ["--scopes", "webhooks.read"],
+    ["--scopes", "reports.read"],
   ])
     await assert.rejects(
       executeAuth(

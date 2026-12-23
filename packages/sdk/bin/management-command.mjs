@@ -102,7 +102,8 @@ export async function executeManagement(args, options = {}) {
         !schema ||
         !value ||
         value.length > (schema.maxLength ?? 512) ||
-        (schema.pattern && !new RegExp(schema.pattern).test(value))
+        (schema.pattern && !new RegExp(schema.pattern).test(value)) ||
+        (schema.enum && !schema.enum.includes(value))
       )
         fail("invalid_arguments");
       if (schema.type === "integer") {
