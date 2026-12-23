@@ -160,7 +160,9 @@ export async function startReferralsServer({
     }
     const person = /^\/customers\/([A-Za-z0-9._:-]+)$/.exec(path)?.[1];
     if (person && method === "DELETE") {
-      const known = state.customers.delete(person) || state.friends.delete(person);
+      const known = [state.customers, state.friends]
+        .map((people) => people.delete(person))
+        .includes(true);
       return { status: known ? "erased" : "not_found" };
     }
     if (person && method === "GET") {
