@@ -5,15 +5,15 @@ Experimental measurement requires same-origin browser Web Locks to establish one
 Pages is an optional module available from SDK/Next 0.3.0. Install matching
 package versions and keep your lockfile. This guide describes 0.11.0; check npm
 for published availability. Earlier versions do not include these exports.
-Installing Pages does not enable LIVE activity, publish a creator's page or grant
+Installing Pages does not enable LIVE activity, publish a partner's page or grant
 visitor consent. Your workspace administrator configures the brand content; each
-creator chooses whether to publish, and visitors control attribution and measurement.
+partner chooses whether to publish, and visitors control attribution and measurement.
 
 ## Product boundaries
 
-Install once and serve current and future participating creators at `https://brand.com/c/maya`. Commish supplies versioned, approved content; your application runs the installed renderer. Dynamic requests—not builds—check publication permission, partnership eligibility, accepted terms, verified destination, credentials and environment. Content and supported layouts change without redeploying. New renderer capabilities require an SDK upgrade.
+Install once and serve current and future participating partners at `https://brand.com/c/maya`. Commish supplies versioned, approved content. Your application runs the installed renderer. Dynamic requests—not builds—check publication permission, partnership eligibility, accepted terms, verified destination, credentials and environment. Content and supported layouts change without redeploying. New renderer capabilities require an SDK upgrade.
 
-Pages is not a checkout or discount engine. The button goes to your existing shopping flow. Assigned coupons are displayed without claiming automatic application. Brands authorize imagery; brand-authored testimonials are not part of the pilot. Creator page permission is separate from directory visibility; declining or withdrawing leaves the partnership intact. Unpublished/unknown/withdrawn pages are 404; previously published ended partnerships show a neutral store link without attribution; dependency failures show temporary unavailability.
+Pages is not a checkout or discount engine. The button goes to your existing shopping flow. Assigned coupons are displayed without claiming automatic application. Brands authorize imagery. Brand-authored testimonials are not part of the pilot. Partners control page publication and directory visibility separately. Declining or withdrawing leaves the partnership intact. Unpublished/unknown/withdrawn pages are 404. Previously published ended partnerships show a neutral store link without attribution. Dependency failures show temporary unavailability.
 
 ## Install
 
@@ -44,15 +44,15 @@ export default createCreatorPage(pagesOptions);
 
 If the bare referral link route (`commish-next links init`) is already
 installed at this prefix, delete its `route` file before running `pages init`:
-a page and a route cannot share a segment, and the Pages page forwards creators
-who have no page exactly as that route did. A published creator Page owns its
+a page and a route cannot share a segment, and Pages still forwards visitors
+when a partner has no page. A published partner Page owns its
 address: a link under the same name credits the Page's partnership.
 
 ## Consent and checkout
 
 Connect `createCreatorPageHandlers({options: pagesOptions, publishableKey, consent})` in the generated same-origin POST route. `consent(request)` must read your actual consent manager and return `{attribution, measurement}`. Both default to false. Browser-supplied consent fields are not accepted. Do not enable either by default unless that accurately reflects your consent policy.
 
-Direct typed visits can capture without `commish_ref`. The normal shopping click waits for bounded capture; an outage does not prevent shopping and does not claim successful new attribution. Preserve the existing first-click/last-click and coupon integration. Do not replace referral metadata with a creator ID.
+Direct typed visits can capture without `commish_ref`. The normal shopping click waits for bounded capture. An outage does not prevent shopping and does not claim successful new attribution. Preserve the existing first-click/last-click and coupon integration. Do not replace referral metadata with a partner ID.
 
 In your **authenticated server checkout handler**, after reading current measurement consent:
 
@@ -101,11 +101,11 @@ pnpm exec commish-next pages verify-alias --creator maya --dry-run
 pnpm exec commish-next pages verify-alias --creator maya --apply
 ```
 
-Reverify after merchant routing changes. Disabling aliases retains canonical links. Handles already reserved for a creator never silently transfer after a rename.
+Reverify after merchant routing changes. Disabling aliases retains canonical links. Handles already reserved for a partner never silently transfer after a rename.
 
 ## Content, experiments and diagnostics
 
-In the program dashboard, save and preview approved content, then publish. Invite or enroll creators and ask for their separate page choice. Existing creators choose in Creator → Brand pages. A paused program is not described as an ended partnership.
+In the program dashboard, save and preview approved content, then publish. Invite or enroll partners and ask for their separate page choice. Existing partners choose whether to publish in Brand pages. A paused program is not described as an ended partnership.
 
 Testing defaults off. Opt-in uses two presentation layouts, stable 50/50 allocation, approved content only, and per-published-version results. No automatic winner promotion. Browser visibility gates exposures; redirects, server rendering and prefetching do not count. Results show visitors, exposures, shopping clicks, observed conversions and revenue/refunds. Observed conversions are not a completeness guarantee: inspect measurement gaps and supported payment paths before interpreting a test.
 
@@ -116,19 +116,19 @@ pnpm exec commish-next pages doctor --creator maya --json
 
 Doctor is read-only. “Files installed”, “API resolved”, “alias verified”, and “end-to-end verified” are distinct. A valid API response is not evidence of capture, checkout, or conversion. Check credentials/mode, publication consent, terms/referral readiness, published content, origin/prefix agreement, route ownership, consent and cookies in that order. Do not resolve a 503 by labelling the partnership ended.
 
-With `--creator`, doctor checks the resolved origin/prefix, canonical page marker, and optional temporary root redirect without sending merchant credentials to those pages. It also checks installed package exports/versions and whether matching publishable credentials are configured. It never performs a capture, changes consent, promotes an alias, or claims a real conversion journey passed. Pass your custom `--prefix` when checking a non-default installation.
+Pass the partner's handle to `--creator`. With this flag, doctor checks the resolved origin/prefix, canonical page marker, and optional temporary root redirect without sending merchant credentials to those pages. It also checks installed package exports/versions and whether matching publishable credentials are configured. It never performs a capture, changes consent, promotes an alias, or claims a real conversion journey passed. Pass your custom `--prefix` when checking a non-default installation.
 
 ## Acceptance, upgrades and removal
 
-Before LIVE, build your application and follow a creator Page through consent,
+Before LIVE, build your application and follow a partner Page through consent,
 referral capture, a simulated TEST checkout and its recorded conversion. Check
 webhook delivery and refunds if your integration uses them. Confirm that another
-participating creator becomes available without redeploying the application.
+participating partner becomes available without redeploying the application.
 Check consent refusal/withdrawal, existing merchant routes and mobile navigation.
 These are checks of your integration; you do not need to run the SDK maintainer's
-release suite or create a fixed number of test creators.
+release suite or create a fixed number of test partners.
 
-Upgrade the paired packages in a normal reviewed dependency change and rerun those checks. To remove Pages, pause it in Commish, disable aliases and experiments independently, remove only the Pages routes/fallback rewrite/configuration you installed, and remove page measurement plumbing/cookies according to your retention policy. Keep the original attribution integration if still used. Never delete historical financial records or reuse reserved creator addresses.
+Upgrade the paired packages in a normal reviewed dependency change and rerun those checks. To remove Pages, pause it in Commish, disable aliases and experiments independently, remove only the Pages routes/fallback rewrite/configuration you installed, and remove page measurement plumbing/cookies according to your retention policy. Keep the original attribution integration if still used. Never delete historical financial records or reuse reserved partner addresses.
 
 Import the renderer from `@commish/next/pages`, same-origin/checkout helpers from `@commish/next/pages/handlers`, and fallback routing from `@commish/next/pages/routing`. Keeping these boundaries separate supports both Next.js production bundlers without importing rendering contexts into API routes.
 
@@ -138,4 +138,4 @@ When the merchant has installed `createCommishCheckout`, set
 `buyerPromotions: true` in `createCreatorPage` to request the v2 offer summary.
 The legacy v1 page contract remains the default. Native Stripe code entry applies
 discounts only; a referral-prepared Checkout applies eligible free trials.
-Automatic offers follow the captured creator attribution policy.
+Automatic offers follow the captured partner attribution policy.

@@ -6,7 +6,7 @@
     "- Keep Commish secret keys server-only and out of logs/commits. Use application-scoped TEST credentials until LIVE release is explicitly authorized.",
     "- Default to /c/[creator]. Root aliases may run only after merchant routing via fallback or an explicit CMS handoff; verify before promoting them.",
     "- Wire real consent; keep page measurement distinct from commission attribution. Never report browser purchases as trusted conversions.",
-    "- Installed is not verified: test typed visit, capture, checkout, trusted conversion/refund, duplicates, consent withdrawal, routing conflicts and new creators without redeployment.",
+    "- Before reporting a verified installation, test typed visits, capture, checkout, trusted conversion/refund, duplicates, consent withdrawal, routing conflicts and new partners without redeployment.",
     "- Upgrade paired packages intentionally. On removal, disable Pages/aliases/tests and remove only owned integration code; preserve historical records and other referrals."
   ]
 }

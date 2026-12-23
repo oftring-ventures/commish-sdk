@@ -2,7 +2,7 @@
 
 Pages requires matching SDK/Next 0.3.0 or later. Check npm availability and the
 installed versions, then read `pages.md` before changing a merchant app. Use the
-merchant's own workspace; setup approval, creator publication permission and
+merchant's own workspace. Setup approval, partner publication permission and
 visitor consent are separate choices. No maintainer release process is required.
 
 1. Inspect package manager, lockfile, Next version, app/src/app, config, auth/proxy, CMS catch-alls, current Commish integration and working-tree changes.
@@ -10,18 +10,18 @@ visitor consent are separate choices. No maintainer release process is required.
 3. Keep credentials server-side. Never echo credentials, invent live keys, write secrets into source or expose them to a browser. Preserve TEST/LIVE and application binding.
 4. Prefer `/c/[creator]`. Root aliases are optional fallback redirects after merchant routing. Never install blanket middleware, override auth/CMS, infer path ownership from a 404, or promote an unverified short URL.
 5. Connect actual consent controls; default denied. Await bounded capture on the shopping path and propagate the separate measurement ID through trusted checkout. Wire `withdrawCreatorPageMeasurement` into the consent-update server handler and retry unsuccessful revocation. Browser purchases are not conversion evidence.
-6. Run read-only doctor, package/build checks and a real TEST conversion/refund journey. Report installed, API-resolved, alias-verified and end-to-end-verified separately. Verify future creators work with no new merchant deploy.
+6. Run read-only doctor, package/build checks and a real TEST conversion/refund journey. Report installed, API-resolved, alias-verified and end-to-end-verified separately. Verify future partners work with no new merchant deploy.
 7. Upgrade matching package versions deliberately. Removal preserves ordinary referral integration, merchant files and historical financial records. Follow the Pages guide.
 
 ## Referral links on the merchant's domain
 
 Independent of Pages: `commish-next links init --dry-run --json`, then `--apply`,
-installs one route so creators are shown `brand.com/c/<name>` instead of a
+installs one route so partners are shown `brand.com/c/<name>` instead of a
 commish.sh link, and `commish-next links verify --json` asks Commish to check it
 after deployment. Use the same application and TEST or LIVE key for the
 deployment and the check. The installer follows the same route-ownership rules
 as Pages and never overwrites a file. Where Pages is installed at that prefix
-its page already forwards creators without a page; do not add the link route
+it already forwards visitors when a partner has no page. Do not add the link route
 beside it. See the package README, "Referral links on your own domain".
 
 Root links (`brand.com/<name>`, no prefix) are a second, separate opt-in. Only
@@ -61,6 +61,6 @@ Review with the repository owner before copying; the installer never edits agent
 - Keep Commish secret keys server-only and out of logs/commits. Use application-scoped TEST credentials until LIVE release is explicitly authorized.
 - Default to /c/[creator]. Root aliases may run only after merchant routing via fallback or an explicit CMS handoff; verify before promoting them.
 - Wire real consent; keep page measurement distinct from commission attribution. Never report browser purchases as trusted conversions.
-- Installed is not verified: test typed visit, capture, checkout, trusted conversion/refund, duplicates, consent withdrawal, routing conflicts and new creators without redeployment.
+- Before reporting a verified installation, test typed visits, capture, checkout, trusted conversion/refund, duplicates, consent withdrawal, routing conflicts and new partners without redeployment.
 - Upgrade paired packages intentionally. On removal, disable Pages/aliases/tests and remove only owned integration code; preserve historical records and other referrals.
 ```

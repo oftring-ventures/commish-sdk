@@ -1,7 +1,7 @@
 # @commish/next
 
 Next.js App Router integration for Commish referral capture, Checkout metadata
-and optional creator Pages. Supports permanent TEST and LIVE environments and is
+and optional partner Pages. Supports permanent TEST and LIVE environments and is
 MIT licensed. Use Node 22 or later with the same SDK minor version (`~0.11.0`) and a
 supported Next version. The CLI runs on macOS, Linux and WSL; native Windows is not
 supported.
@@ -144,7 +144,7 @@ If a custom route/provider already exists, integrate using the examples above;
 the installer will not overwrite it or guess at customer code.
 
 Package installation does not connect a Stripe account, configure a program,
-activate a creator, or prove a conversion. Complete the hosted TEST setup and
+activate a partner, or prove a conversion. Complete the hosted TEST setup and
 verify a referral, simulated purchase, conversion and webhook delivery. A package
 install or successful configuration check does not prove those steps worked.
 Your own workspace administrator authorizes setup; each participant accepts their
@@ -176,8 +176,8 @@ installed version.
 
 ## Referral links on your own domain
 
-By default a creator shares `https://commish.sh/p/live/<program>/<handle>`. Install
-one route and creators are shown `https://your-site.com/c/<handle>` instead. The
+By default a partner shares `https://commish.sh/p/live/<program>/<handle>`. Install
+one route and partners are shown `https://your-site.com/c/<handle>` instead. The
 route asks Commish where to send the buyer and forwards them to your verified
 destination with the same short-lived `commish_ref` the commish.sh link uses, so
 the capture route and provider above keep working unchanged.
@@ -201,17 +201,17 @@ export const GET = createReferralLinkRoute(() => ({
 }));
 ```
 
-- One route serves every current and future creator; no deployment per creator.
+- One route serves every partner, including those who join after deployment.
 - Use `--prefix /creators` for a different one-segment prefix. The installer never
   overwrites an existing file. A Commish Pages page at the same prefix already
-  forwards creators who have no page, so nothing is installed beside it.
-- Creators are shown the link on your website only after `links verify` passes.
+  forwards visitors when a partner has no page, so the installer skips the link route.
+- Partners are shown the link on your website only after `links verify` passes.
   Commish rechecks the route daily and falls back to commish.sh links if it stops
   answering. commish.sh links keep working throughout.
 - A temporary funding or promotion pause shows a static notice on your domain
   instead of the store, exactly as the commish.sh link does. An unknown handle is
   a 404; pass `notFound` to render your own.
-- When one website carries several programs, the link credits the creator's
+- When one website carries several programs, the link credits the partner's
   earliest partnership there. Later partnerships keep their commish.sh links.
 - The key deployed with the route and the key `links verify` runs with must
   belong to the same application and the same TEST or LIVE mode. One address
@@ -222,15 +222,15 @@ export const GET = createReferralLinkRoute(() => ({
 - Pass `onError` to hear about visits that failed for a reason other than an
   unknown handle (a rejected key, a timeout); the visitor still gets the notice.
 
-**With Commish Pages on the same prefix.** A published creator Page owns its
-address. If one of your programs has Pages enabled and a creator's permitted
+**With Commish Pages on the same prefix.** A published partner Page owns its
+address. If one of your programs has Pages enabled and a partner's permitted
 page uses `/c/maya`, that address shows the Page and credits that program's
 partnership, and a bare link under the same name credits it too. Otherwise the
-link credits the creator's earliest eligible partnership on your website. The
-creator's dashboard only ever shows an address to the partnership it credits.
+link credits the partner's earliest eligible partnership on your website. The
+partner's dashboard only ever shows an address to the partnership it credits.
 Installing Pages at a prefix where you already installed the link route:
 delete `app/c/[creator]/route.ts` first, then run `pages init`; the Pages page
-forwards creators who have no page, so nothing is lost.
+forwards visitors when a partner has no page.
 
 **Other frameworks.** The same handler works with any `Request`/`Response`
 server:
@@ -297,15 +297,16 @@ export default createReferralLinkPage(() => ({
 - Middleware or a proxy runs before every rewrite. The command lists such files
   as `routingReviewRequired`; confirm they let unknown one-segment paths through.
 - A `loading` file at the top of `app/` (or `src/app/`) wraps the root link
-  page: every unknown one-segment path would answer 200 and creator links would
+  page. Every unknown one-segment path would answer 200 and partner links would
   arrive as a client-side refresh instead of a redirect. The command lists it
   as `loadingBoundaryReviewRequired`; move it into a route group such as
   `app/(site)/loading.tsx`.
 - A top-level dynamic or catch-all route answers every path before a fallback
   rewrite is reached, so only it can hand a path over, for the paths it does
-  not own. Both read the creator from a `creator` parameter, so pass the one
-  segment your route received under that name (for a catch-all, only when it
-  has exactly one segment). From a page (`app/[slug]/page.tsx`): create
+  not own. Both read the partner's handle from the `creator` parameter.
+  Pass the segment your route received under that name. For a catch-all,
+  do this only when the path has exactly one segment.
+  From a page (`app/[slug]/page.tsx`), create
   `const RootLink = createReferralLinkPage(source)` from
   `@commish/next/links/page` at module scope and
   `return RootLink({ params: Promise.resolve({ creator: slug }) })`.
@@ -319,15 +320,15 @@ export default createReferralLinkPage(() => ({
 - On a Commish Pages site whose aliases are served at a prefix other than
   `/c`, run `links init --root --prefix <that prefix>` so the command uses the
   Pages alias handler instead of installing a second root page.
-- Your own pages always win. Commish checks each creator's name against your
-  site and keeps that creator on the prefix link when a page of yours answers
+- Your own pages always win. Commish checks each partner's name against your
+  site and keeps that partner on the prefix link when a page of yours answers
   the path; the dashboard lists those names.
-- The target is a page, not a route handler, so a path that is not a creator
+- The target is a page, not a route handler, so a path that is not a partner link
   (a typo, a removed page, an old campaign link) shows your own `not-found`
   page, as it did before the rewrite. So does a Commish outage for a path that
-  never resolved; a creator seen in the last ten minutes gets a short notice
-  instead, and a buyer is never forwarded without the referral. Unknown paths
-  are remembered briefly and lookups are rationed per server instance.
+  never resolved. If a partner link resolved in the last ten minutes, the buyer
+  sees a short notice instead. A buyer is never forwarded without the referral.
+  Unknown paths are remembered briefly and lookups are rationed per server instance.
 - What a page does differently from the route handler: the redirect is Next's
   own 307, without `referrer-policy: no-referrer` or `x-robots-tag` (add them
   for these paths in `headers()` if you need them); every method is answered
@@ -339,16 +340,18 @@ export default createReferralLinkPage(() => ({
   The site-level check passes only when the header arrives, so 0.9.x handlers
   cannot serve root links.
 - With Commish Pages installed, the Pages alias handler serves root links for
-  creators without a page too, once it opts in:
+  partners without a page too. Opt in with
   `createCreatorAliasHandler(options, { rootLinks: true })`. The command tells
   you which file to edit; it never edits an existing file. Without the option
   the handler serves page aliases only, as before.
 
-## Creator Pages
+<a name="creator-pages"></a>
+
+## Partner Pages
 
 Pages is optional and requires SDK/Next 0.3.0 or later. Installing it does not
 enable Page publication or LIVE activity. Configure brand content, obtain each
-creator's publication permission and honor visitor consent separately.
+partner's publication permission and honor visitor consent separately.
 
 For manual integration, create a server-only configuration function returning `{secretKey, programId, origin, prefix:'/c'}`. Keep credentials out of client props and use the exact verified merchant origin.
 
@@ -356,9 +359,9 @@ For manual integration, create a server-only configuration function returning `{
 - In a same-origin POST route at `/api/commish/pages`, use `createCreatorPageHandlers({options,publishableKey,consent})` from `@commish/next/pages/handlers`. Read real merchant consent server-side; attribution and measurement default denied.
 - Pass authenticated Checkout parameters through `withCommishPageMeasurement(params,measurementAllowed)`, alongside the existing attribution helper. Call `withdrawCreatorPageMeasurement(options)` from the consent-update server handler on withdrawal, retrying a false receipt.
 - Optional aliases use `creatorPageFallbackRewrite()` from `@commish/next/pages/routing` only in fallback rewrites after merchant routing. CMS-owned paths require explicit delegation. Never add a blanket interceptor.
-- The alias handler answers every one-segment path that is not a creator alias, and every Commish failure, with a 404 (never a 5xx). Pass `createCreatorAliasHandler(options, { notFound })` to return your own not-found response for those paths. Verified aliases and misses are remembered briefly, an alias verified within the last ten minutes keeps redirecting while Commish is unreachable, and uncached lookups are bounded per instance.
+- The alias handler answers every one-segment path that is not a partner alias, and every Commish failure, with a 404 (never a 5xx). Pass `createCreatorAliasHandler(options, { notFound })` to return your own not-found response for those paths. Verified aliases and misses are remembered briefly, an alias verified within the last ten minutes keeps redirecting while Commish is unreachable, and uncached lookups are bounded per instance.
 
-Content and new eligible creators resolve at request time without a merchant rebuild. Test typed visits, consent withdrawal, root conflicts, capture failures and trusted TEST conversion/refund before enabling production. Installing the module is not end-to-end verification.
+Content and new eligible partners resolve at request time without a merchant rebuild. Test typed visits, consent withdrawal, root conflicts, capture failures and trusted TEST conversion/refund before enabling production. Installing the module is not end-to-end verification.
 
 ## Stripe buyer promotions (opt-in)
 
@@ -377,6 +380,6 @@ with the cart. After 24 hours plus five minutes, use
 reservation only after Stripe confirms abandonment. Retrying `prepare` with the
 same cart attempt returns that ID too, or a `checkout_attempt_expired` error
 whose `details.attemptId` names it.
-Native Stripe codes apply discounts and creator attribution without a cookie;
-trials require referral preparation. Enable these helpers only when the Commish
+Native Stripe codes apply discounts and partner attribution without a cookie.
+Trials require referral preparation. Enable these helpers only when the Commish
 service has buyer promotions enabled.
