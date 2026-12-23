@@ -500,6 +500,42 @@ test("another app with referrals isn’t taken for this one", async (t) => {
   assert.equal(createReferrals({ key: "" }).project, null);
 });
 
+test("while this app isn’t running, another one is never told to be started again", async (t) => {
+  const [mine, other] = ["m", "o"].map((letter) => `cm_test_rk_${letter.repeat(43)}`);
+  const project = referralsApp(t, { files: env(`COMMISH_REFERRALS_KEY=${mine}\n`) });
+  const manifest = JSON.parse(project.read("package.json"));
+  const start = (script) =>
+    project.write("package.json", JSON.stringify({ ...manifest, scripts: { dev: script } }));
+  // The other project's app is on the port Next.js takes first.
+  const answers = { "http://localhost:3000": "off" };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const mode = answers[new URL(url).origin];
+    if (!mode) throw new TypeError("fetch failed");
+    const mark =
+      mode === "test" ? ` data-project="${createReferrals({ key: other }).project}"` : "";
+    return new Response(`<div data-referrals="${mode}"${mark}></div>`);
+  });
+  const links = async () => {
+    const checks = createChecks(project.root, { code: "theo", signal, tools: none });
+    return (await checks.look(false)).steps.links;
+  };
+  for (const mode of ["live", "off", "test"]) {
+    answers["http://localhost:3000"] = mode;
+    start("next dev -p 3100");
+    const { reason, detail } = await links();
+    assert.deepEqual([reason, detail], ["app_not_running", "pnpm dev"], mode);
+  }
+  // On the port this app would take, all that can be said is that it isn't this one.
+  start("next dev");
+  for (const mode of ["live", "test"]) {
+    answers["http://localhost:3000"] = mode;
+    assert.match((await links()).tip, /If another app is running there, stop it/, mode);
+  }
+  // Without a key it can be this one, also where Next.js moved on to the next port.
+  answers["http://localhost:3001"] = "off";
+  assert.match((await links()).tip, /without its key/);
+});
+
 test("the app is looked for at the port of the script that starts it", async (t) => {
   const app = await runningApp(t);
   const { port } = new URL(app.url);
