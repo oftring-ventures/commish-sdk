@@ -319,7 +319,10 @@ export class Referrals {
     return customer;
   }
 
-  /** Erases one person who asks, whether they shared, joined or both. */
+  /**
+   * Erases one person who asks, whether they shared, joined or both. Throws when Commish
+   * can't be reached, and after Live was turned off, until a new Live key is in use.
+   */
   async erase(customerId: string): Promise<{ status: "erased" | "not_found" }> {
     return this.request("DELETE", `/customers/${externalId(customerId)}`);
   }

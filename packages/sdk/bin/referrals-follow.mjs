@@ -45,7 +45,7 @@ const details = {
   app_not_running:
     /^(?:npm|pnpm|yarn|bun)(?: run)? (?:dev|develop|start|serve)(?:[:_-](?:web|app|site|next|local|turbo|server|client|frontend))?$/,
   stripe_not_forwarding:
-    /^(?:localhost|127\.0\.0\.1|(?:[a-z0-9-]{1,63}\.){1,4}localhost)(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._-]+)*\/?$/,
+    /^(?:--all-snapshot --forward-to )?(?:localhost|127\.0\.0\.1|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,4}localhost)(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._-]+)*\/?$/,
   stripe_cli_missing: null,
   not_connected: file,
   edit_needed: file,

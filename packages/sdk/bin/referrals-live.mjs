@@ -10,7 +10,7 @@ import {
   temporary,
   waitForAnswer,
 } from "./referrals-run.mjs";
-import { keyName, readState, savedKey } from "./referrals-state.mjs";
+import { keyName, readState, savedKey, stateFrom, stateText } from "./referrals-state.mjs";
 import { foldersFrom, isOnVercel, openVercel, vercelLink } from "./referrals-vercel.mjs";
 import {
   readSetupFile,
@@ -50,7 +50,7 @@ function readLive(root) {
   const text = readPrivate(root, stateFile, { privateFile: true });
   if (text === null) return null;
   try {
-    const state = JSON.parse(text);
+    const state = stateFrom(text);
     if (
       state.version === 1 &&
       /^cm_live_rk_[A-Za-z0-9_-]{43}$/.test(state.key) &&
@@ -67,14 +67,13 @@ function readLive(root) {
   }
   return fail("invalid_live_progress");
 }
-const textOf = (state) => `${JSON.stringify(state)}\n`;
 /** The key is made once. A second run at the same time goes on with the first one's. */
 function startLive(root, about) {
   protectPrivateState(root);
   const key = `cm_live_rk_${randomBytes(32).toString("base64url")}`;
   const state = { version: 1, key, ...about, saved: null, savedTo: null };
   try {
-    writeSetupFile(root, stateFile, textOf(state), { privateFile: true });
+    writeSetupFile(root, stateFile, stateText(state), { privateFile: true });
     return state;
   } catch (error) {
     if (error.message !== "setup_file_conflict") throw error;
@@ -88,9 +87,9 @@ function updateLive(root, { key }, change) {
     if (!now) return fail("live_run_ended");
     if (now.key !== key) return fail("setup_file_conflict");
     const next = { ...now, ...change };
-    if (textOf(next) === textOf(now)) return next;
+    if (stateText(next) === stateText(now)) return next;
     try {
-      replaceSetupFile(root, stateFile, textOf(now), textOf(next));
+      replaceSetupFile(root, stateFile, stateText(now), stateText(next));
       return next;
     } catch (error) {
       // Two runs can come this far together, and both write the same.
@@ -119,6 +118,15 @@ function serverOf(root, testKey) {
     // Only a convenience: --api-url says it too.
   }
   return defaultServer;
+}
+/** The project's Test key before this one, as a Live key's state names it. */
+function replacedBy(root, testKey) {
+  try {
+    const state = readState(root);
+    return state?.key === testKey && state.replaces ? hashOf(state.replaces) : null;
+  } catch {
+    return null;
+  }
 }
 function checkedLive(value) {
   if (
@@ -214,6 +222,9 @@ export async function saveLiveKey(root, options, tools) {
   const server = options.server ?? serverOf(root, testKey);
   const project = hashOf(testKey);
   let state = readLive(root);
+  // The project was connected again since, with another Test key.
+  if (state && state.project === replacedBy(root, testKey))
+    state = updateLive(root, state, { project });
   if (state && (state.server !== server || state.project !== project)) {
     clearLive(root, state);
     state = null;
@@ -245,6 +256,8 @@ export async function saveLiveKey(root, options, tools) {
     try {
       return checkedLive(await referralsClient(server, key, { fetcher, signal })(...request));
     } catch (error) {
+      // The Test key asks, and says nothing about the Live one.
+      if (key === testKey && error.message === "invalid_referral_key") fail("test_key_revoked");
       if (lost.includes(error.message)) return drop();
       throw error;
     }
@@ -260,6 +273,9 @@ export async function saveLiveKey(root, options, tools) {
     state = start();
     request = await ask();
   }
+  // What the Test key hears doesn't say whether a key from before still works, and one
+  // that ended must not take the place of a colleague's that does.
+  if (request.status === "approved") request = await read();
   const page = `${server}/dashboard/workspace/setup/${request.workspaceId}/referrals?project=${request.applicationId}`;
   if (request.status === "pending")
     request = await waitForAnswer(request, page, { ...tools, until, read });

@@ -237,6 +237,17 @@ export function createChecks(
     return { status: "done", detail: step.file };
   }
 
+  /** Newer versions of Stripe’s tool forward nothing until told which events. Older ones refuse to be told all. */
+  let told;
+  async function namesEvents() {
+    if (told === undefined) {
+      const help = await tools.runTool("stripe", ["listen", "--help"], { timeout: 10_000, signal });
+      // No answer says nothing about the version, so the next look asks again.
+      if (help.code !== 0) return true;
+      told = help.output.includes("--all-snapshot");
+    }
+    return told;
+  }
   async function paymentsStep(step, app, heard) {
     const detail = step.file ?? undefined;
     if (heard) return { status: "done", detail };
@@ -251,8 +262,12 @@ export function createChecks(
       );
     const { host } = new URL(app.origin);
     const target = step.address ? `${host}${step.address}` : undefined;
-    const listen = `stripe listen --forward-to ${target ?? `${host}/<your webhook’s path>`}`;
-    if (!tools.onPath("stripe"))
+    const installed = tools.onPath("stripe");
+    // Someone who installs it now gets a version that has to be told which events.
+    const every = !installed || (await namesEvents()) ? "--all-snapshot " : "";
+    const listen = `stripe listen ${every}--forward-to ${target ?? `${host}/<your webhook’s path>`}`;
+    const shown = target && every ? `${every}--forward-to ${target}` : target;
+    if (!installed)
       return blocked(
         "stripe_cli_missing",
         undefined,
@@ -278,14 +293,14 @@ export function createChecks(
     if (listed === 0 && !forwards)
       return blocked(
         "stripe_not_forwarding",
-        target,
+        shown,
         `${listening.length ? "Stripe is forwarding somewhere else." : "Stripe isn’t forwarding to this computer."} Run this in another terminal and leave it open.${unsaved ? ` ${save}` : ""}`,
         listen,
       );
     if (unsaved)
       return blocked(
         "stripe_not_forwarding",
-        target,
+        shown,
         `Your app can’t check that events come from Stripe yet. ${save} This prints it:`,
         listen,
       );
@@ -302,7 +317,7 @@ export function createChecks(
     }
     return blocked(
       "stripe_not_forwarding",
-      target,
+      shown,
       `Stripe sent three test events, but your app didn’t accept them. ${secretName ?? "Your webhook’s signing secret"} has to be the one “stripe listen” prints, and your app has to be started again after it changes. Then run this command again, with this still running:`,
       listen,
     );

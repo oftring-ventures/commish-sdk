@@ -621,14 +621,22 @@ The files are yours. They call `@commish/sdk/referrals` on your server with
 
 - the ID and the name of anyone who opens the card, because it makes their link
   then. A name with an “@” in it is left out.
-- that a link was opened, by its code.
+- that a link was opened, by its code. The page it opens shows the first name of the
+  customer who shared, and their link usually contains it.
+- the ID of anyone who signs up from a link or starts a subscription's Checkout, so that a
+  friend is found on any device. If nobody brought them, Commish records nothing.
 - for each payment of a friend, renewals too: the friend's ID in your app, the ID of
   the invoice in Stripe, the time, the amount and the currency. If money goes back later,
   how much. Commish uses it to show you what your referrals bring in.
 - whether a friend's first payment was made with a card of the customer who shared: yes,
   no or unknown.
+- whether a reward was given, or why it still waits.
 - never a friend's name, unless they open the card themselves, and never an email
   address, a card or a Stripe key.
+
+When you delete someone's account, call `await referrals.erase(id)` afterward, with your ID
+for them. Commish then removes their ID, name and link. It throws when Commish can't be
+reached or Live is turned off: catch that, and try again later.
 
 `commish add referrals --help` lists the options and exit codes.
 
@@ -679,7 +687,7 @@ What this writes to your Stripe account:
 ### Events from Stripe
 
 `referralPayment` reads every event your webhook passes on. In Live, have Stripe send at
-least these. `stripe listen` already sends all of them in Test.
+least these. In Test, the `stripe listen` line the command prints sends all of them.
 
 | Event | For |
 | --- | --- |

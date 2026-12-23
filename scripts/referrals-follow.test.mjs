@@ -125,10 +125,15 @@ const setup = {
   status: "approved",
 };
 const none = { onPath: () => false, runTool: async () => ({ code: 0, output: "" }) };
+/** What the installed Stripe tool says of itself: older versions have no word for all events. */
+const helped = (args, help = "--forward-to") =>
+  args.at(-1) === "--help" ? { code: 0, output: help } : null;
 const forwarding = (address) => ({
   onPath: () => true,
   ran: [],
   async runTool(command, args) {
+    const help = helped(args);
+    if (help) return help;
     this.ran.push([command, ...args].join(" "));
     return { code: 0, output: `node x\n/opt/bin/stripe listen --forward-to ${address}\n` };
   },
@@ -172,7 +177,7 @@ test("the first referral is followed from the link to the reward", {
   const runTool = tools.runTool.bind(tools);
   tools.runTool = async (command, args) => {
     // Stripe's event reaches the app, whose SDK tells Commish about it.
-    if (command === "stripe") await report("/checks", { check: "payments" });
+    if (args[0] === "trigger") await report("/checks", { check: "payments" });
     return runTool(command, args);
   };
   const events = [];
@@ -403,7 +408,7 @@ test("a reward that changes while the command runs brings its own instruction, s
   let written = false;
   const { code, text } = await run([], {
     text(line) {
-      if (/Everything works/.test(line)) server.state.reward = inUnits;
+      if (/Everything is connected/.test(line)) server.state.reward = inUnits;
       if (/make giveReward/.test(line))
         setTimeout(() => {
           writeRewards(project);
@@ -525,6 +530,34 @@ test("each thing between Stripe and the app has its own fix", async (t) => {
   assert.deepEqual([quiet.reason, quiet.detail], ["stripe_not_forwarding", target]);
   assert.match(quiet.tip, /STRIPE_WEBHOOK_SECRET in \.env\.local/);
   assert.equal(quiet.run, `stripe listen --forward-to ${target}`);
+  assert.match(missing.run, /^stripe listen --all-snapshot --forward-to /);
+  const newer = await payments(
+    {
+      onPath: () => true,
+      runTool: async (_command, args) => helped(args, "--all-snapshot") ?? { code: 0, output: "" },
+    },
+    saved,
+  );
+  assert.equal(newer.run, `stripe listen --all-snapshot --forward-to ${target}`);
+  assert.equal(newer.detail, `--all-snapshot --forward-to ${target}`);
+  // Without an answer it takes a new version for granted, and asks again next time.
+  let asked = 0;
+  const { look } = await looking(t, {
+    app,
+    files: saved,
+    tools: {
+      onPath: () => true,
+      runTool: async (_command, args) => {
+        if (!helped(args)) return { code: 0, output: "" };
+        asked += 1;
+        return asked === 1 ? { code: null, output: "" } : helped(args);
+      },
+    },
+  });
+  assert.match((await look()).payments.run, /--all-snapshot/);
+  assert.equal((await look()).payments.run, `stripe listen --forward-to ${target}`);
+  await look();
+  assert.equal(asked, 2);
   assert.match((await payments(forwarding("localhost:9/other"), saved)).tip, /somewhere else/);
   assert.match((await payments(forwarding(target), {})).tip, /can’t check/);
 
