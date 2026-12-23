@@ -124,8 +124,8 @@ function forget(jar: Awaited<ReturnType<typeof cookies>>) {
 
 /**
  * Wrap the fields of a subscription’s Checkout Session in this. A friend gets their
- * free months, and their payment counts. Everyone else gets your fields unchanged,
- * or with their own ID as metadata while Commish can’t be reached.
+ * free months or dollars off, and their payment counts. Everyone else gets your fields
+ * unchanged, or with their own ID as metadata while Commish can’t be reached.
  * Pass your Stripe client: it confirms that this is their first subscription.
  */
 export async function withReferral<const T extends object>(

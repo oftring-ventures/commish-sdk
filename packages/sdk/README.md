@@ -639,7 +639,7 @@ response is sent and at most about once a minute.
 | Reward | A friend, when they join | A customer who shared, 30 days after the friend pays |
 | --- | --- | --- |
 | Months | A free trial at their first Checkout | Credit on their Stripe balance, for what that many months cost them |
-| Dollars | Nothing. Your log says so | Credit in US dollars on their Stripe balance |
+| Dollars | A coupon at their first Checkout, or else credit on their Stripe balance right after it | Credit in US dollars on their Stripe balance |
 | Credits, gigabytes, seats, your own unit | Your `giveReward` | Your `giveReward` |
 
 Before a customer gets anything, your app looks in Stripe what became of the friend's
@@ -655,7 +655,7 @@ So nobody can make a reward bigger by adding seats for a while, whatever they pa
 Your app reads this from the subscription's invoices, with tax and after discounts,
 starting with the one that was in force when the friend paid. Parts of a month don't
 count. An invoice that was paid from credit does, and one that was partly refunded or
-credited counts for the rest.
+credited counts for the rest. Dollars the customer got off as a friend don't make it less.
 
 For the last row you write two functions in `lib/referrals.ts`. `giveReward` gives
 someone their reward, and `rewardGiven` answers whether it did so before. Both get a
@@ -667,7 +667,11 @@ What this writes to your Stripe account:
 - one customer balance transaction for each reward in months or dollars. Its metadata
   holds `commish_gift` and, in `commish_reward`, what it was for. Leave `commish_gift`
   in place: it is how your app knows that the credit was given.
-- `commish_friend`, with your own ID for the friend, in their subscription's metadata.
+- one customer balance transaction for a friend whose dollars a coupon can't take off.
+- one coupon for each amount a friend gets off, named `commish_friend_10_usd` for $10.
+  Delete it whenever you like, and the next friend's Checkout makes a new one.
+- `commish_friend`, with your own ID for the friend, in their subscription's metadata,
+  and `commish_friend_dollars` when their dollars come as credit.
 
 ### Limits
 
@@ -708,19 +712,29 @@ What this writes to your Stripe account:
 - Credit comes off the next invoice in its currency, and someone who pays yearly may
   wait until that one. Rewards need an event from Stripe to be given, so an app with
   few of them gives a little later.
-- A friend's free month is only for a first subscription, and Stripe has to confirm
-  it: `withReferral` needs your Stripe client as its second argument, and looks the
+- A friend's coupon is for their first invoice, and Stripe charges nothing or at least 50
+  cents. So they get credit instead when your Checkout has a trial of its own, a price by
+  use or in tiers, or a total that isn't known or would leave 1 to 49 cents, and when the
+  coupon was changed in Stripe or can't be read. It's given at the first event of their
+  subscription that reaches your webhook, and comes off their next bill. If that fails,
+  your log says so, and the subscription's next event tries again.
+- A friend's dollars are left out, and your log says so, when a price in that Checkout
+  isn't in US dollars or when you pass `discounts` of your own.
+- With the coupon, Checkout has no field for promotion codes, because Stripe takes one
+  discount. It also shows a price in its default currency, even if the price has others.
+- A friend's free month or dollars are only for a first subscription, and Stripe has to
+  confirm it: `withReferral` needs your Stripe client as its second argument, and looks the
   friend up with `subscriptions.list` and `subscriptions.search`. When it can't, the
-  friend gets no free month, your log says so, and their payment still counts. Stripe
+  friend gets neither, your log says so, and their payment still counts. Stripe
   doesn't offer search to businesses in India, and it can take a minute to find a new
-  subscription, so two checkouts opened within about a minute can both get the month.
+  subscription, so two checkouts opened within about a minute can both get it.
 - Checkout waits for Commish for a second and a half at most, or three seconds when a
   cookie says the person came from a link. After an outage it doesn't ask for 30
-  seconds. A friend who checks out then gets no free month, but their payment counts:
+  seconds. A friend who checks out then gets no reward, but their payment counts:
   until Commish answers again, every signed-in person's ID goes in their subscription's
   metadata. For someone nobody sent, your log later says so, and there's nothing to do.
 - For a friend, Checkout also waits for Stripe, for 4 seconds at most, to confirm that
-  it's their first subscription.
+  it's their first subscription and to look up their coupon.
 - A Checkout that passes an `idempotencyKey` isn't changed, because the fields can differ
   between two clicks. The command prints what to add. Make a new key for each click then.
 
@@ -736,7 +750,8 @@ and Stripe's own log of requests names it.
 | Invoices | Write | Finding payments, and previewing a regular bill. Nothing is changed |
 | Customers, including their balance | Write | Finding the customer who shared, and giving them credit |
 | Payment Methods | Read | Seeing their saved cards |
-| Prices | Read | Seeing how long what they paid for lasts |
+| Coupons | Write | A friend's dollars off |
+| Prices | Read | Seeing how long what they paid for lasts, and that a Checkout is in US dollars |
 | Disputes | Read | Seeing how a dispute about a payment ended |
 | Credit Notes | Read | Seeing how much of a payment went back in another way than to the card |
 | Payment Intents, Charges | Read | Seeing which card paid, and whether it was refunded |

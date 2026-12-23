@@ -17,8 +17,9 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   up, starts a Checkout and hears from Stripe. `--plan` shows every change first.
 - `@commish/sdk/referrals`, the server helpers those files call. A friend who pays with
   a card of the customer who shared is noticed, and no card detail leaves your app.
-  Customers get months and dollars as credit on their Stripe balance. Any other reward
-  calls a function you write.
+  Customers get months and dollars as credit on their Stripe balance. A friend gets free
+  months as a trial and dollars as a coupon, or as credit where a coupon can't be used.
+  Any other reward calls a function you write.
 
 ### Security
 

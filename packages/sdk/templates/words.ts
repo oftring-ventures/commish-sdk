@@ -63,7 +63,7 @@ export function explain(r: ReferralReward): string {
         ? "Yours comes off your next bill, 30 days after they pay."
         : `30 days after they pay, you get ${gift(forCustomer(r))}.`;
   if (r.kind === "months") return `Your friend’s ${freeMonths(r.friendAmount)} free. ${mine}`;
-  if (r.kind === "dollars") return `Theirs comes off their first payment. ${mine}`;
+  if (r.kind === "dollars") return `Theirs comes off their bill. ${mine}`;
   return `Your friend gets ${gift(forFriend(r))} when they join. ${mine}`;
 }
 
@@ -97,7 +97,7 @@ export const invitation = {
     r.kind === "months"
       ? `Your ${freeMonths(r.friendAmount)} free. ${r.friendAmount === 1 ? "It’s" : "They’re"} added when you choose a plan.`
       : r.kind === "dollars"
-        ? `${amount(forFriend(r))} comes off your first payment.`
+        ? `${amount(forFriend(r))} comes off your bill.`
         : `You get ${gift(forFriend(r))} when you join.`,
   button: (r: ReferralReward) =>
     r.kind === "months" && r.friendAmount === 1
