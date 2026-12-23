@@ -767,6 +767,14 @@ still ends it. Only the total Commish shows you stays too high.
 - A Checkout that passes an `idempotencyKey` isn't changed, because the fields can differ
   between two clicks. The command prints what to add. Make a new key for each click then.
 
+### Before Go Live
+
+With a Live key, nobody in your app notices referrals until someone presses Go Live in
+Commish. The card shows nothing, and a Checkout and your webhook work as if referrals
+weren't there. A link that is opened early shows a page without a reward, and that browser
+still remembers whose link it was. Once the button is pressed, everything starts without
+another deploy.
+
 ### Permissions of a restricted Stripe key
 
 A secret key needs nothing more. A restricted key needs these, besides what your

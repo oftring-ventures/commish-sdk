@@ -1,7 +1,7 @@
 // Added by “commish add referrals”. It’s yours: change anything here.
 
 import { friendNames, giveWaiting, referrals, signedInPerson } from "__REFERRALS__";
-import type { ReferralCustomer, ReferralFriend } from "@commish/sdk/referrals";
+import { type ReferralCustomer, type ReferralFriend, ReferralsError } from "@commish/sdk/referrals";
 import { headers } from "next/headers";
 import { type CSSProperties, Suspense } from "react";
 import styles from "./referrals.module.css";
@@ -24,7 +24,8 @@ const DAY = 86_400_000;
 
 /**
  * A customer’s link, their friends and what they earned. Put it in Settings, or
- * give it a page of its own with <Referrals page />. It shows nothing to visitors.
+ * give it a page of its own with <Referrals page />. It shows nothing to visitors,
+ * and nothing in Live until you press Go Live in Commish.
  */
 export function Referrals({ page = false }: { page?: boolean }) {
   return (
@@ -40,6 +41,7 @@ async function Loaded({ page }: { page: boolean }) {
   const person = await signedInPerson();
   if (!person) return null;
   const customer = await load(person);
+  if (customer === "not_live") return null;
   if (customer) giveWaiting();
   const Heading = page ? "h1" : "h2";
   if (!customer)
@@ -103,7 +105,10 @@ async function Loaded({ page }: { page: boolean }) {
 }
 
 /** Null when Commish can’t be reached, so your page still renders. */
-async function load(person: { id: string; name?: string | null }): Promise<Found | null> {
+async function load(person: {
+  id: string;
+  name?: string | null;
+}): Promise<Found | "not_live" | null> {
   try {
     let customer = await referrals.customer(person.id);
     if (customer.status === "no_link") {
@@ -111,8 +116,8 @@ async function load(person: { id: string; name?: string | null }): Promise<Found
       customer = await referrals.customer(person.id);
     }
     return customer.status === "found" ? customer : null;
-  } catch {
-    return null;
+  } catch (error) {
+    return error instanceof ReferralsError && error.code === "not_live" ? "not_live" : null;
   }
 }
 async function names({ friends }: Found): Promise<Record<string, string>> {

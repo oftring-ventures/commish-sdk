@@ -200,12 +200,12 @@ test("a theme that keeps colours as bare numbers still gets its colours", () => 
  * The written files running in Node, with stand-ins for the parts of Next.js, React
  * and Clerk they import. `next` holds what those stand-ins do.
  */
-async function running(t, next, apiUrl) {
+async function running(t, next, apiUrl, key) {
   const root = mkdtempSync(join(tmpdir(), "commish-referrals-run-"));
   const name = `commish-${randomUUID()}`;
   globalThis[name] = next;
   const before = { ...process.env };
-  process.env.COMMISH_REFERRALS_KEY = `cm_test_rk_${"k".repeat(43)}`;
+  process.env.COMMISH_REFERRALS_KEY = key;
   process.env.COMMISH_API_URL = apiUrl;
   t.after(() => {
     delete globalThis[name];
@@ -237,8 +237,31 @@ async function running(t, next, apiUrl) {
     return pathToFileURL(file).href;
   };
   const referrals = await import(load("lib/referrals.js"));
+  /** What the card draws for the person signed in, or null when it draws nothing. */
+  const widget = async () => {
+    const { body } = files.find(({ path }) => path.endsWith("referrals/referrals.jsx"));
+    const file = join(root, "widget.mjs");
+    const program = require("typescript").transpileModule(body, {
+      compilerOptions: { target: "ESNext", module: "ESNext", jsx: "react", jsxFactory: "h" },
+    }).outputText;
+    writeFileSync(
+      file,
+      `const h = (type, props, ...children) => ({ type, props, children });
+const styles = {}, Suspense = "suspense", ShareLink = "share";
+import { signedInPerson, headers } from "./stubs.mjs";\n${program
+        .replace(/signedInPerson,?\s*(?=[^;]*from "(?:\.\.\/)+lib\/referrals")/, "")
+        .replace(/import [^;]*"(?:next\/headers|react|\.\/share-link|[^"]*\.css)";/g, "")
+        .replace(/"\.\/words"/, JSON.stringify(load("referrals/words.js")))
+        .replaceAll('"@commish/sdk/referrals"', JSON.stringify(sdk))
+        .replace(/"(?:\.\.\/)+lib\/referrals"/, '"./referrals.js.mjs"')}`,
+    );
+    const { Referrals } = await import(pathToFileURL(file).href);
+    const [loaded] = Referrals({}).children;
+    return loaded.type(loaded.props);
+  };
   return {
     referrals,
+    widget,
     route: await import(load("join/route.js")),
     clerk: await import(load("referral-join.jsx", clerk)),
     /** The Clerk component as a new page load gets it. */
@@ -258,8 +281,9 @@ function cookieJar({ readOnly = false } = {}) {
     },
   };
 }
-async function app(t, { readOnly } = {}) {
+async function app(t, { readOnly, key = `cm_test_rk_${"k".repeat(43)}` } = {}) {
   const server = await startReferralsServer({ keys: [`cm_test_rk_${"k".repeat(43)}`] });
+  if (key.startsWith("cm_live_")) server.allowLiveKey(key, { live: true });
   t.after(server.close);
   const jar = cookieJar({ readOnly });
   const next = {
@@ -269,7 +293,7 @@ async function app(t, { readOnly } = {}) {
     headers: async () => new Headers(),
     signedInPerson: async () => ({ id: "friend-1", createdAt: new Date() }),
   };
-  const files = await running(t, next, server.apiUrl);
+  const files = await running(t, next, server.apiUrl, key);
   const { code } = await files.referrals.referrals.link({ customerId: "customer-1", name: "Mina" });
   await files.referrals.rememberLink(code);
   assert.equal(jar.values.size, 1);
@@ -483,4 +507,38 @@ test("a failed report is tried once more on each page load, and never in a loop"
   assert.deepEqual(await visit(await load(), "user_1", "user_1"), once);
   assert.deepEqual(await visit(await load(), "user_1"), []);
   assert.deepEqual(await visit(await load(), "user_2"), once);
+});
+
+test("before Go Live nobody notices referrals, and a friend’s link is kept", async (t) => {
+  const key = `cm_live_rk_${"k".repeat(43)}`;
+  const { referrals, widget, next, jar, server } = await app(t, { key });
+  const said = t.mock.method(console, "error", () => {});
+  const sent = () => server.state.requests.splice(0).map(({ path }) => path.slice(17));
+  const known = server.allowLiveKey(key);
+  next.after = (work) => work();
+
+  assert.equal(await widget(), null);
+  assert.deepEqual(sent(), ["/customers/friend-1"]);
+  assert.deepEqual(await referrals.openLink("mina"), { status: "unavailable" });
+  assert.equal(await referrals.friendJoined(), false);
+  assert.equal(jar.values.size, 1);
+  const fields = { mode: "subscription", success_url: "/" };
+  assert.equal(await referrals.withReferral(fields, free), fields);
+  assert.equal(jar.values.size, 1);
+  // Each was asked for once.
+  assert.deepEqual(sent(), ["/opens", "/friends", "/friends"]);
+  assert.equal(known.used, true);
+  assert.equal(said.mock.callCount(), 0);
+
+  // Pressing the button is all it takes, for the running app and the same browser.
+  known.live = true;
+  assert.equal((await widget()).type, "section");
+  assert.equal((await referrals.openLink("mina")).status, "found");
+  assert.equal(await referrals.friendJoined(), true);
+  assert.equal(server.state.friends.size, 1);
+  assert.equal(jar.values.size, 0);
+
+  // Commish not answering is something else, and the card says so.
+  server.fail(/customers/, 503, 3);
+  assert.match(JSON.stringify(await widget()), /We couldn’t load your link/);
 });

@@ -197,6 +197,8 @@ export class Referrals {
   private lastCheck = Number.NEGATIVE_INFINITY;
   private lastGifts = { stripe: Number.NEGATIVE_INFINITY, own: Number.NEGATIVE_INFINITY };
   private pausedUntil = 0;
+  /** Whether Commish has said that referrals are on for this key. */
+  private isOn = false;
   private saidClientIsMissing = false;
   /** Friends whose dollars are known to be there, so later events don't look again. */
   private readonly credited = new Set<string>();
@@ -224,7 +226,11 @@ export class Referrals {
       .slice(0, 12);
   }
 
-  reward(): Promise<{ mode: "test" | "live"; reward: ReferralReward | null }> {
+  /**
+   * `on` is whether customers get links: always in Test, and in Live after Go Live. Live
+   * takes over the reward at that moment, so before it there is none.
+   */
+  reward(): Promise<{ mode: "test" | "live"; on: boolean; reward: ReferralReward | null }> {
     return this.request("GET", "");
   }
 
@@ -347,7 +353,7 @@ export class Referrals {
   /**
    * Reports a new customer who came from a link. Never throws, and gives up after
    * five seconds, so it can't stop a sign-up. `done` is false when Commish couldn't
-   * be reached: keep the cookie, and the next call tries again.
+   * be reached, or before Go Live: keep the cookie, and the next call tries again.
    */
   async signedUp(input: {
     cookie: string | null | undefined;
@@ -394,6 +400,7 @@ export class Referrals {
    * confirm it. Commish is asked once, for a second and a half at most, and
    * not at all for thirty seconds after it couldn't answer. Without an answer the
    * metadata is added for anyone, so that a friend's payment still counts, and no reward.
+   * Before Go Live nobody is a friend yet, and the fields stay as they are.
    *
    * `joining` sends a join that didn't get through at sign-up, with that same question.
    * With its cookie there are two tries, within three seconds. `done` is called
@@ -427,6 +434,7 @@ export class Referrals {
       if (!friend.reward) return unchanged;
       reward = friend.reward;
     } catch (error) {
+      if (isNotLive(error)) return unchanged;
       this.report("A checkout went on without an answer about a referral", error);
       // This may be a friend, on any device. Named, their payment still counts, and
       // for everyone else Commish answers it with “not_referred” and records nothing.
@@ -501,12 +509,14 @@ export class Referrals {
    * gives the rewards that are waiting. Never throws, so the webhook still answers.
    *
    * The invoice's ID names the payment, because all of these lead to it. What isn't
-   * counted is logged with the event's ID, never with an ID of a person.
+   * counted is logged with the event's ID, never with an ID of a person. Before Go Live
+   * it does nothing, quietly.
    */
   async stripeEvent(event: unknown, stripe?: unknown): Promise<void> {
     const { id, type, livemode, created, data } = fields(event);
     // Test money must never earn a Live reward, or the other way round.
     if (!this.mode || (livemode === true) !== (this.mode === "live")) return;
+    if (await this.waitsForGoLive()) return;
     const check = this.heardFromStripe();
     const eventId = typeof id === "string" && /^evt_[A-Za-z0-9_]{1,200}$/.test(id) ? id : undefined;
     try {
@@ -571,6 +581,19 @@ export class Referrals {
         if (Date.now() < until) await this.findPayment(friendId, reader as StripeReader);
     } catch (error) {
       this.report("Commish wasn’t asked for rewards that are waiting", error);
+    }
+  }
+
+  /**
+   * Asked before anything is read from Stripe, whose own refusals would be logged. Once
+   * the answer was yes it isn't asked again, and no answer counts as yes.
+   */
+  private async waitsForGoLive(): Promise<boolean> {
+    if (this.mode !== "live" || this.isOn) return false;
+    try {
+      return (await this.request<Fields>("GET", "", undefined, brisk)).on === false;
+    } catch (error) {
+      return isNotLive(error);
     }
   }
 
@@ -784,6 +807,8 @@ export class Referrals {
   }
 
   private report(what: string, error: unknown, about?: string, otherwise = "stripe_unavailable") {
+    // Nothing went wrong: referrals aren't there yet.
+    if (isNotLive(error)) return;
     const code =
       error instanceof ReferralsError
         ? error.code
@@ -833,7 +858,10 @@ export class Referrals {
         });
         // A connection that stalls or breaks here counts as no answer, like one that never opened.
         const answer = parsed(await response.text());
-        if (response.ok && record(answer.data)) return answer.data as T;
+        if (response.ok && record(answer.data)) {
+          this.isOn = answer.data.on !== false;
+          return answer.data as T;
+        }
         const code = fields(answer.error).code;
         const requestId = fields(answer.error).request_id;
         failure = new ReferralsError(
@@ -860,6 +888,9 @@ export class Referrals {
     }
   }
 }
+
+/** What a Live key is answered until someone presses Go Live. */
+const isNotLive = (error: unknown) => error instanceof ReferralsError && error.code === "not_live";
 
 /** No answer, or one that says to come back later. A refusal is about one request only. */
 function isOutage(error: unknown): boolean {

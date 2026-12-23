@@ -3,7 +3,8 @@ import { createServer } from "node:http";
 
 // An in-memory stand-in for the referral addresses of Commish, strict about what
 // it accepts. Tests start it; nothing here talks to a network.
-const keyPattern = /^cm_test_rk_[A-Za-z0-9_-]{43}$/;
+const keyPattern = /^cm_(?:test|live)_rk_[A-Za-z0-9_-]{43}$/;
+const hashOf = (key) => createHash("sha256").update(key).digest("hex");
 const id = (value) => typeof value === "string" && /^[A-Za-z0-9._:-]{1,200}$/.test(value);
 const count = (value) => Number.isInteger(value) && value >= 1 && value <= 1e12;
 const only = (value, names) =>
@@ -52,6 +53,8 @@ export async function startReferralsServer({
     requests: [],
     setups: new Map(),
     keys: new Set(keys),
+    /** What Commish knows about each Live key, by its hash. */
+    live: new Map(),
     code: null,
     customers: new Map(),
     friends: new Map(),
@@ -114,8 +117,17 @@ export async function startReferralsServer({
         }
       }
   }
-  function report(method, path, body) {
-    if (method === "GET" && path === "") return { mode: "test", reward: state.reward };
+  /** A Live key that was allowed. `live` is whether Go Live was pressed. */
+  const allowLiveKey = (key, { live = false } = {}) => {
+    state.live.set(hashOf(key), { status: "approved", used: false, live });
+    return state.live.get(hashOf(key));
+  };
+  function report(method, path, body, liveKey) {
+    if (liveKey) liveKey.used = true;
+    const on = liveKey?.live ?? true;
+    if (method === "GET" && path === "")
+      return { mode: liveKey ? "live" : "test", on, reward: on ? state.reward : null };
+    if (!on) throw refuse(409, "not_live");
     if (method === "POST" && path === "/links") {
       if (!only(body, ["customerId", "name"]) || !id(body.customerId)) throw invalid();
       if (body.name !== undefined && typeof body.name !== "string") throw invalid();
@@ -427,12 +439,14 @@ export async function startReferralsServer({
         }
         return send(200, { data: setupAnswer(key) });
       }
-      if (!state.keys.has(key)) throw refuse(401, "invalid_api_key");
+      const liveKey = state.live.get(hashOf(key));
+      if (liveKey?.status !== "approved" && !state.keys.has(key))
+        throw refuse(401, "invalid_api_key");
       if (pathname === "/api/cli/referrals/progress" && request.method === "POST")
         return send(200, { data: progress(body) });
       const path = /^\/api\/v1\/referrals(\/.*)?$/.exec(pathname);
       if (!path) throw refuse(404, "not_found");
-      return send(200, { data: report(request.method, path[1] ?? "", body) });
+      return send(200, { data: report(request.method, path[1] ?? "", body, liveKey) });
     } catch (error) {
       return send(error.status ?? 400, {
         error: { code: error.code ?? "invalid_request", message: "fixture", request_id: "req_1" },
@@ -447,6 +461,7 @@ export async function startReferralsServer({
     state,
     fail,
     approveSetup,
+    allowLiveKey,
     handOutAgain,
     close: () =>
       new Promise((resolve) => {

@@ -35,11 +35,12 @@ export type ReferralStripePerson = {
   email?: string | null;
 };
 
-/** What the app has to change, for mistakes a code alone doesn't explain. */
+/** What there is to do, for refusals a code alone doesn't explain. */
 const explained: Record<string, string> = {
   invalid_amount:
     "Pass a whole number from 1, in the currency’s smallest unit, such as 1900 for $19",
   invalid_currency: "Pass three small letters, as Stripe writes them, such as usd",
+  not_live: "This Live key works once someone presses Go Live in Commish",
 };
 
 /** Never carries the key, or anything a server said beyond its error code. */

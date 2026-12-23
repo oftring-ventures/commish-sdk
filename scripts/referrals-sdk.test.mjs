@@ -580,3 +580,78 @@ test("a webhook answers whatever goes wrong, and test money never reaches Live",
   });
   await live.stripeEvent(event("invoice.paid", invoice()));
 });
+
+test("before Go Live a Live key works quietly: nothing is added, read, retried or logged", async (t) => {
+  const { server, state } = await fixture(t);
+  const liveKey = `cm_live_rk_${"k".repeat(43)}`;
+  const known = server.allowLiveKey(liveKey);
+  const logs = [];
+  const live = createReferrals({
+    key: liveKey,
+    apiUrl: server.apiUrl,
+    log: (line) => logs.push(line),
+  });
+  const sent = () =>
+    state.requests.splice(0).map(({ method, path }) => `${method} ${path.slice(17)}`);
+  assert.deepEqual(await live.reward(), { mode: "live", on: false, reward: null });
+  sent();
+
+  const fields = { mode: "subscription", allow_promotion_codes: true };
+  const noStripe = new Proxy({}, { get: (_, name) => assert.fail(`Stripe was asked: ${name}`) });
+  assert.equal(await live.checkout("friend-1", fields, noStripe), fields);
+  // The next one asks again, because the button may have been pressed since.
+  assert.equal(await live.checkout("friend-1", fields, noStripe), fields);
+  assert.deepEqual(sent(), ["POST /friends", "POST /friends"]);
+  const cookie = live.remember("mina");
+  assert.deepEqual(await live.signedUp({ cookie, friendId: "friend-1", createdAt: new Date() }), {
+    done: false,
+    status: "unavailable",
+  });
+  assert.deepEqual(sent(), ["POST /friends"]);
+
+  const charge = { id: "ch_1", refunded: true, payment_intent: "pi_1" };
+  await live.stripeEvent(event("charge.refunded", charge, { livemode: true }), noStripe);
+  await live.stripeEvent(event("invoice.paid", invoice(), { livemode: true }));
+  assert.deepEqual(sent(), ["GET ", "GET "]);
+  await live.gifts();
+  assert.deepEqual(sent(), ["POST /gifts/claim"]);
+  await assert.rejects(live.link({ customerId: "customer-1" }), {
+    code: "not_live",
+    message: /works once someone presses Go Live in Commish/,
+  });
+  // Commish may refuse the question whether it's on just as well.
+  let asked = 0;
+  const refused = createReferrals({
+    key: liveKey,
+    log: (line) => logs.push(line),
+    fetch: async () => {
+      asked += 1;
+      return Response.json({ error: { code: "not_live" } }, { status: 409 });
+    },
+  });
+  await refused.stripeEvent(event("invoice.paid", invoice(), { livemode: true }), noStripe);
+  assert.equal(asked, 1);
+  assert.deepEqual(logs, []);
+
+  known.live = true;
+  const { code } = await live.link({ customerId: "customer-1", name: "Mina" });
+  await live.joined({ code, friendId: "friend-1" });
+  sent();
+  await live.stripeEvent(event("invoice.paid", invoice(), { livemode: true }));
+  // Once it's on, an event no longer asks whether it is.
+  assert.equal(sent()[0], "GET /friends/friend-1");
+  assert.equal(state.friends.get("friend-1").status, "waiting");
+  // Now that rewards are there, a missing Stripe client is worth saying.
+  assert.match(logs.join(), /referralPayment gets your Stripe client/);
+});
+
+test("an event isn’t lost when Commish can’t say whether referrals are on", async (t) => {
+  const { server, state } = await fixture(t);
+  const liveKey = `cm_live_rk_${"k".repeat(43)}`;
+  server.allowLiveKey(liveKey, { live: true });
+  const options = { key: liveKey, apiUrl: server.apiUrl, log: () => {} };
+  await friendOf(createReferrals(options));
+  server.fail(/referrals$/, 503, 3);
+  await createReferrals(options).stripeEvent(event("invoice.paid", invoice(), { livemode: true }));
+  assert.equal(state.friends.get("friend-1").status, "waiting");
+});
