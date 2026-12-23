@@ -344,8 +344,13 @@ export function stripeAccount() {
             query,
           ),
         ),
+      },
       coupons: {
-        retrieve: method("coupons.retrieve", (key) => known(state.coupons, key, "coupon")),
+        retrieve: method("coupons.retrieve", (key, { expand } = {}) => {
+          // Stripe only says which products it is for when that is asked.
+          const { applies_to, ...coupon } = known(state.coupons, key, "coupon");
+          return applies_to && expand?.includes("applies_to") ? { ...coupon, applies_to } : coupon;
+        }),
         create: method("coupons.create", (params) => {
           if (state.coupons.has(params.id)) throw refused("resource_already_exists", "exists");
           state.coupons.set(params.id, { ...params, object: "coupon", valid: true });

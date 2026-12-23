@@ -21,7 +21,10 @@ export type StripeReader = {
   prices?: { retrieve(id: string): Promise<unknown> };
   creditNotes?: { list(params: never): Listed };
   disputes?: { list(params: never): Listed };
-  coupons?: { retrieve(id: string): Promise<unknown>; create(params: never): Promise<unknown> };
+  coupons?: {
+    retrieve(id: string, params: never): Promise<unknown>;
+    create(params: never): Promise<unknown>;
+  };
   invoicePayments?: { list(params: never): Listed };
   paymentIntents?: { retrieve(id: string, params: never): Promise<unknown> };
   subscriptions?: { list(params: never): Listed; search?(params: never): Listed };

@@ -149,6 +149,12 @@ test("where a coupon can’t take the dollars off, the subscription says they co
     ["a used-up coupon", {}, "coupon_changed", changed({ valid: false })],
     ["another amount", {}, "coupon_changed", changed({ amount_off: 500 })],
     [
+      "a coupon for some products only",
+      {},
+      "coupon_changed",
+      changed({ applies_to: { products: ["prod_other"] } }),
+    ],
+    [
       "a coupon that can’t be made",
       {},
       "stripe_unavailable",

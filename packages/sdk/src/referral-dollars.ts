@@ -82,7 +82,7 @@ async function fitsFirstInvoice(off: number, params: Fields, stripe: StripeReade
 async function couponFor(dollars: number, stripe: StripeReader): Promise<string> {
   const coupons = part(stripe, "coupons");
   const id = friendCoupon(dollars);
-  const known = async () => fields(await coupons.retrieve(id));
+  const known = async () => fields(await coupons.retrieve(id, { expand: ["applies_to"] } as never));
   let coupon: Fields;
   try {
     coupon = await known();
@@ -105,9 +105,10 @@ async function couponFor(dollars: number, stripe: StripeReader): Promise<string>
       coupon = await known();
     }
   }
-  const { amount_off, currency, duration, valid } = coupon;
-  if (amount_off !== dollars * 100 || currency !== "usd" || duration !== "once" || valid !== true)
-    throw new ReferralsError("coupon_changed");
+  const { amount_off, currency, duration, valid, applies_to } = coupon;
+  const same = amount_off === dollars * 100 && currency === "usd" && duration === "once";
+  // One for some products only takes nothing off the others.
+  if (!same || valid !== true || applies_to) throw new ReferralsError("coupon_changed");
   return id;
 }
 
