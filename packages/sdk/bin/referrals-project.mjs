@@ -712,7 +712,7 @@ function ourFile(project) {
   const { code, program } = file;
   const options = new Set(
     callsTo(program, "createReferrals")
-      .flatMap(({ node }) => node.arguments[0]?.properties ?? [])
+      .flatMap(({ node }) => unwrap(node.arguments[0])?.properties ?? [])
       .map(({ key }) => key?.name ?? key?.value),
   );
   const marked = new Set();

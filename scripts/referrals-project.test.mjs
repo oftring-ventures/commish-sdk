@@ -227,6 +227,12 @@ test("payments are only ticked when a reward can really be given", (t) => {
   // What the options are can't be told then, so the instruction says where they have to be.
   const inside = "createReferrals({ findPerson: personInStripe, giveReward, rewardGiven })";
   assert.deepEqual(asked(written.replace(options, inside), "credits"), []);
+  for (const typed of ["satisfies ReferralsOptions", "as ReferralsOptions"])
+    assert.deepEqual(
+      asked(written.replace(options, inside.replace(" })", ` } ${typed})`)), "credits"),
+      [],
+      typed,
+    );
   for (const hidden of ["createReferrals(options)", "createReferrals({ ...options })"]) {
     assert.deepEqual(asked(written.replace(options, hidden), "months"), ["findPerson"]);
     const [{ instruction }] = planReferrals(readProject(app.root), "months").steps[4].missing;
