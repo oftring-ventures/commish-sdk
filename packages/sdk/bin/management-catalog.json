@@ -50,7 +50,7 @@
       },
       "scopes": {
         "minItems": 1,
-        "maxItems": 15,
+        "maxItems": 16,
         "type": "array",
         "items": {
           "type": "string",
@@ -69,7 +69,8 @@
             "invitations.write",
             "webhooks.read",
             "webhooks.write",
-            "webhooks.replay"
+            "webhooks.replay",
+            "reports.read"
           ]
         }
       },
@@ -964,10 +965,163 @@
         "additionalProperties": false
       },
       "response": "application/json"
+    },
+    "activity.get": {
+      "method": "GET",
+      "path": "/api/management/v1/activity.get",
+      "scope": "reports.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "days": {
+            "default": "30",
+            "type": "string",
+            "enum": ["7", "30", "90"]
+          },
+          "creatorId": {
+            "type": "string",
+            "pattern": "^cr_[A-Za-z0-9_-]{12,}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "partners.list": {
+      "method": "GET",
+      "path": "/api/management/v1/partners.list",
+      "scope": "reports.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,255}$"
+          },
+          "days": {
+            "default": "30",
+            "type": "string",
+            "enum": ["7", "30", "90"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "commissions.totals": {
+      "method": "GET",
+      "path": "/api/management/v1/commissions.totals",
+      "scope": "reports.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "creatorId": {
+            "type": "string",
+            "pattern": "^cr_[A-Za-z0-9_-]{12,}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "balance.get": {
+      "method": "GET",
+      "path": "/api/management/v1/balance.get",
+      "scope": "reports.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "payouts.list": {
+      "method": "GET",
+      "path": "/api/management/v1/payouts.list",
+      "scope": "reports.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,255}$"
+          },
+          "creatorId": {
+            "type": "string",
+            "pattern": "^cr_[A-Za-z0-9_-]{12,}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "deposits.list": {
+      "method": "GET",
+      "path": "/api/management/v1/deposits.list",
+      "scope": "reports.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,255}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "statement.list": {
+      "method": "GET",
+      "path": "/api/management/v1/statement.list",
+      "scope": "reports.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,255}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "response": "application/json"
     }
   },
   "limitations": [
     "webhook_management_requires_workspace_scope",
+    "reports_require_workspace_scope",
     "participants_accept_hosted_terms",
     "stripe_connection_requires_provider_consent",
     "diagnostics_are_current_evidence_not_financial_authority",

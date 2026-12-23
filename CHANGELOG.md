@@ -5,6 +5,14 @@ together with one version. The format follows [Keep a Changelog](https://keepach
 
 ## Unreleased
 
+### Added
+
+- Results and money from the terminal, in Test and Live. The new `reports.read`
+  scope opens `commish manage activity.get`, `partners.list`,
+  `commissions.totals`, `balance.get`, `payouts.list`, `deposits.list` and
+  `statement.list`. Request it with `--workspace-scope`; `--automation` can hold
+  it for up to 30 days.
+
 ### Security
 
 - Raise the Next.js minimum and tested version to 16.4.6, fixing

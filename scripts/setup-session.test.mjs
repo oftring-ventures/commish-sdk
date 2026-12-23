@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { managementCatalog } from "../packages/sdk/bin/management-client.mjs";
 import { createSetupSession } from "../packages/sdk/bin/setup-session.mjs";
 
 function fixture(input = { operations: ["workspace.read"] }, extra = {}) {
@@ -379,6 +380,18 @@ test("a reviewed Test request sends only the onboarding grant's hash and require
   }));
   await assert.rejects(unsolicited.session.begin(), /invalid_response/);
   change((value) => value);
+});
+test("one approval can ask for every scope onboarding may hold", async () => {
+  const scopes = managementCatalog.grantInput.properties.scopes.items.enum.filter(
+    (scope) => scope !== "invitations.write",
+  );
+  const input = {
+    operations: ["program.write"],
+    setupIntent: reviewed,
+    onboarding: { ...onboarding, scopes },
+  };
+  const { session } = fixture(input);
+  assert.deepEqual((await session.begin()).onboarding.scopes, scopes);
 });
 test("onboarding is refused before network without review, in Live, or when widened", () => {
   const base = { operations: ["program.write"], setupIntent: reviewed, onboarding };

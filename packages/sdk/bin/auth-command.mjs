@@ -13,6 +13,8 @@ import {
   managementClient,
   managementMode,
   managementUrl,
+  maximumScopes,
+  needsWorkspaceScope,
   readManagementAuthorization,
   tokenHash,
   validateManagementGrant,
@@ -157,7 +159,7 @@ export async function executeAuth(
       Boolean(v.application) === Boolean(v["workspace-scope"]) ||
       (v.application && !/^app_[A-Za-z0-9_-]{12,}$/.test(v.application)) ||
       !scopes?.length ||
-      scopes.length > 15 ||
+      scopes.length > maximumScopes ||
       new Set(scopes).size !== scopes.length ||
       scopes.some((scope) => !authHelp().scopes.includes(scope))
     )
@@ -180,7 +182,7 @@ export async function executeAuth(
       (kind === "onboarding" &&
         (!onboarding.modes.includes(mode) ||
           scopes.some((scope) => onboarding.excludedScopes.includes(scope)))) ||
-      (v.application && scopes.some((scope) => scope.startsWith("webhooks.")))
+      (v.application && scopes.some(needsWorkspaceScope))
     )
       fail("invalid_arguments");
     const token = `cm_mgmt_${mode}_${randomBytes(32).toString("base64url")}`,

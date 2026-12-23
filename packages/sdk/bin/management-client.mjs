@@ -4,6 +4,10 @@ import catalog from "./management-catalog.json" with { type: "json" };
 import { readSetupFile } from "./setup-files.mjs";
 
 export const managementCatalog = catalog;
+export const maximumScopes = catalog.grantInput.properties.scopes.maxItems;
+// Webhooks and reports cover the whole workspace, so one application's grant cannot hold them.
+export const needsWorkspaceScope = (scope) =>
+  scope.startsWith("webhooks.") || scope === "reports.read";
 export const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
 export const managementMode = (value, env) => {
   const mode = value ?? env.COMMISH_MODE ?? "test";
@@ -35,7 +39,7 @@ export function validateManagementGrant(value, token, expected) {
     !["pending", "authorized", "denied", "revoked", "expired"].includes(value.status) ||
     !Array.isArray(value.scopes) ||
     !value.scopes.length ||
-    value.scopes.length > 15 ||
+    value.scopes.length > maximumScopes ||
     new Set(value.scopes).size !== value.scopes.length ||
     value.scopes.some(
       (scope) => !Object.values(catalog.operations).some((op) => op.scope === scope),
@@ -56,7 +60,7 @@ export function validateManagementGrant(value, token, expected) {
       (value.mode !== "test" ||
         value.expiresIn > onboarding.maximumSeconds ||
         value.scopes.some((scope) => onboarding.excludedScopes.includes(scope)))) ||
-    (value.applicationId !== null && value.scopes.some((scope) => scope.startsWith("webhooks.")))
+    (value.applicationId !== null && value.scopes.some(needsWorkspaceScope))
   )
     fail("invalid_response");
   if (

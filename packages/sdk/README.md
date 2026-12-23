@@ -812,6 +812,40 @@ servers may be selected with `--management-url` or `COMMISH_MANAGEMENT_URL`;
 they receive the credential, so use only an endpoint you trust. The CLI pins a
 stored authorization to its original endpoint and refuses redirects.
 
+#### Read results, balance and payouts
+
+`reports.read` answers how your program is doing and what you owe, in Test or
+Live, without the dashboard. It covers the whole workspace, so request it with
+`--workspace-scope`. It never writes, so automation can hold it for up to 30
+days:
+
+```sh
+commish auth login --workspace wrk_123456789012 --workspace-scope \
+  --scopes reports.read --automation --expires-in 2592000 --mode live \
+  --no-open --non-interactive --json
+commish manage activity.get --query days=30 --mode live \
+  --auth-file .commish/management/REQUEST/authorization.json --json
+```
+
+| Operation            | What it answers                                                                               |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| `activity.get`       | Clicks, sales, revenue and commission per day, the period before, and the latest sale         |
+| `partners.list`      | Each partner on each offer, with status, application and results                              |
+| `commissions.totals` | Commissions added up by status; `payable` is ready to pay                                     |
+| `balance.get`        | The prepaid balance, what it has to cover, the recommended deposit and the next payout date   |
+| `payouts.list`       | Your part of each payout                                                                      |
+| `deposits.list`      | Deposits and their status                                                                     |
+| `statement.list`     | Every sale, refund, correction and payout fee                                                 |
+
+`--query days=` takes `7`, `30` or `90` for `activity.get` and `partners.list`.
+`--query creatorId=cr_...` narrows `activity.get`, `commissions.totals` and
+`payouts.list` to one partner. Amounts are in cents. A refund is negative; a
+correction can take a commission away or give one back. The payout minimum
+counts what every business on Commish owes a partner, so a small `payable`
+amount may be paid at the next payout or wait. Lists page with `--cursor`, or
+`--all`. A grant approved before this scope existed does not have it: run
+`auth login` again.
+
 `manage destinations.set_primary` makes a verified website of an application
 its primary referral destination, the one a creator's link opens. It needs
 `destinations.write`, which setup's onboarding access already holds. Take the
