@@ -10,6 +10,8 @@ import {
   mkdirSync,
   opendirSync,
   openSync,
+  readdirSync,
+  readFileSync,
   readSync,
   realpathSync,
   renameSync,
@@ -22,6 +24,16 @@ const fail = (code) => {
   throw new Error(code);
 };
 const limit = 65_536;
+/**
+ * What a file is written as first, which a crash can leave behind. Beside an environment
+ * file it is named like one, so what keeps “.env.*.local” out of a deployment keeps it too.
+ */
+const temporaryName = (name) =>
+  /^\.env\.(?:.+\.)?local$/.test(name)
+    ? [`.env.commish-setup-${name}.`, ".local"]
+    : [`.commish-setup-${name}.`, ".tmp"];
+const temporaryBeside = (target) =>
+  join(dirname(target), temporaryName(basename(target)).join(randomUUID()));
 function targetPath(root, filename, createParents, directoryMode = 0o700) {
   if (typeof filename !== "string" || !filename || isAbsolute(filename)) fail("unsafe_file_path");
   const base = realpathSync(root),
@@ -49,7 +61,7 @@ function recoverPublication(target, fd, entry) {
   // Remove only reserved publication names pointing at this exact inode; an
   // unrelated hardlink remains a permission failure. A live publisher tolerates
   // this cleanup in its own finally block as well.
-  const prefix = `.commish-setup-${basename(target)}.`,
+  const [prefix, suffix] = temporaryName(basename(target)),
     directory = opendirSync(dirname(target));
   try {
     let scanned = 0;
@@ -58,8 +70,9 @@ function recoverPublication(target, fd, entry) {
       if (!item || ++scanned > 4096) break;
       if (
         !item.name.startsWith(prefix) ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/.test(
-          item.name.slice(prefix.length),
+        !item.name.endsWith(suffix) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+          item.name.slice(prefix.length, -suffix.length),
         )
       )
         continue;
@@ -164,7 +177,7 @@ export function writeSetupFile(
       if (error.code !== "ENOENT") throw error;
     }
     if (!Number.isInteger(constants.O_NOFOLLOW)) fail("unsupported_file_safety");
-    temporary = join(dirname(target), `.commish-setup-${basename(target)}.${randomUUID()}.tmp`);
+    temporary = temporaryBeside(target);
     fd = openSync(
       temporary,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -203,7 +216,7 @@ export function replaceSetupFile(root, filename, before, body) {
     const { target, local } = targetPath(root, filename, false);
     if (readFile(target, false, 1_048_576) !== before) fail("setup_file_conflict");
     const { mode } = lstatSync(target);
-    temporary = join(dirname(target), `.commish-setup-${basename(target)}.${randomUUID()}.tmp`);
+    temporary = temporaryBeside(target);
     fd = openSync(
       temporary,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -227,6 +240,20 @@ export function replaceSetupFile(root, filename, before, body) {
         unlinkSync(temporary);
       } catch {}
     }
+  }
+}
+/** Removes what a crash left of writing this file, where it still holds that secret. */
+export function removeInterrupted(root, filename, secret) {
+  try {
+    const { target } = targetPath(root, filename, false);
+    const [prefix, suffix] = temporaryName(basename(target));
+    for (const name of readdirSync(dirname(target))) {
+      if (!name.startsWith(prefix) || !name.endsWith(suffix)) continue;
+      const path = join(dirname(target), name);
+      if (lstatSync(path).isFile() && readFileSync(path, "utf8").includes(secret)) unlinkSync(path);
+    }
+  } catch (error) {
+    if (error?.code !== "ENOENT") sanitized(error);
   }
 }
 export function removeSetupFile(root, filename) {

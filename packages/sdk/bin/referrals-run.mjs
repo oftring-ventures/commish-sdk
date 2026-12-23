@@ -59,7 +59,7 @@ export function referralsClient(server, key, { fetcher, signal } = {}) {
     return plain(answer.body.data);
   };
 }
-const temporary = (error) =>
+export const temporary = (error) =>
   error instanceof CliError &&
   (error.message === "service_unavailable" || error.detail.retryable === true);
 

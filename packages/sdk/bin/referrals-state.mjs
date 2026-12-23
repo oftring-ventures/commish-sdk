@@ -12,7 +12,8 @@ import { protectPrivateState } from "./setup-progress.mjs";
 const stop = (code, detail) => {
   throw new CliError(code, detail);
 };
-const path = ".commish/referrals/setup.json";
+// Holds the Test key. Named so that “vercel --prod” leaves it out of what it uploads.
+export const stateFile = ".commish/referrals/.env.setup.local";
 const envFile = ".env.local";
 export const keyName = "COMMISH_REFERRALS_KEY";
 export const urlName = "COMMISH_API_URL";
@@ -66,7 +67,7 @@ export function checkValues(root, server, defaultServer) {
 export function readState(root) {
   let text;
   try {
-    text = readSetupFile(root, path, { privateFile: true });
+    text = readSetupFile(root, stateFile, { privateFile: true });
   } catch (error) {
     if (error.message === "setup_file_missing") return null;
     throw error;
@@ -94,7 +95,7 @@ export function startState(root, { projectName, server }) {
     server,
   };
   try {
-    writeSetupFile(root, path, `${JSON.stringify(state)}\n`, { privateFile: true });
+    writeSetupFile(root, stateFile, `${JSON.stringify(state)}\n`, { privateFile: true });
     return state;
   } catch (error) {
     // Another run got there first: both go on with its key.
@@ -102,7 +103,7 @@ export function startState(root, { projectName, server }) {
     throw error;
   }
 }
-export const clearState = (root) => removeSetupFile(root, path);
+export const clearState = (root) => removeSetupFile(root, stateFile);
 
 /** The file's text with one more value. An empty one is filled in; others stay. */
 function withValue(text, name, value) {

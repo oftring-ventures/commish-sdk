@@ -108,7 +108,10 @@ test("an approved run adds all five, and a second run changes nothing", async (t
     /^COMMISH_REFERRALS_KEY=cm_test_rk_[\w-]{43}\nCOMMISH_API_URL=http:\/\/127\.0\.0\.1:\d+\/api\/v1\n$/,
   );
   assert.equal(lstatSync(join(app.root, ".env.local")).mode & 0o777, 0o600);
-  assert.equal(lstatSync(join(app.root, ".commish/referrals/setup.json")).mode & 0o777, 0o600);
+  assert.equal(
+    lstatSync(join(app.root, ".commish/referrals/.env.setup.local")).mode & 0o777,
+    0o600,
+  );
   assert.equal(lstatSync(join(app.root, "components/referrals")).mode & 0o777, 0o755);
   assert.match(app.read("lib/auth.ts"), /friendJoined\(user\)/);
   assert.match(app.read("app/i/[code]/page.tsx"), /InvitationPage/);
@@ -369,7 +372,7 @@ test("links and readable state are refused", async (t) => {
   assert.equal(server.state.setups.size, 0);
   const open = referralsApp(t);
   await add(open, server);
-  chmodSync(join(open.root, ".commish/referrals/setup.json"), 0o644);
+  chmodSync(join(open.root, ".commish/referrals/.env.setup.local"), 0o644);
   assert.equal((await add(open, server, ["--json"])).receipt.code, "unsafe_file_permissions");
   assert.deepEqual(
     readdirSync(elsewhere.root).filter((name) => /secrets|gitignore|referrals/.test(name)),

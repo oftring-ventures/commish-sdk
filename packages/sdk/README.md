@@ -767,6 +767,41 @@ still ends it. Only the total Commish shows you stays too high.
 - A Checkout that passes an `idempotencyKey` isn't changed, because the fields can differ
   between two clicks. The command prints what to add. Make a new key for each click then.
 
+### Go Live
+
+```sh
+npx commish@latest keys --live
+```
+
+Run this in the project that `add referrals` set up. It makes one Live key, and once
+someone allows it in the browser, saves it with your host's production secrets as
+`COMMISH_REFERRALS_KEY`. No file git knows about changes. Deploy as you usually do, and the
+command ends once your site uses the key. Then press Go Live in Commish: that is when every
+customer gets a link. If the command stops earlier, the same command goes on where it was.
+
+- **On Vercel** it uses your own Vercel command-line tool, 54.1 or later, for the project
+  this folder is linked to. The key is saved for production only, as a sensitive one, and
+  the command says so if Vercel doesn't mark it. It never signs in, links, installs or
+  deploys, and says which command to run when one of those is missing. If one
+  `COMMISH_REFERRALS_KEY` covers production and other environments together, it stops, because
+  a Live key would reach all of them. It also stops when that happens after it saved the key.
+- **On any other host** it writes the key to `.commish/referrals/.env.live.local`, a private file
+  git ignores. Copy the line to your host's production secrets and delete the file. Add
+  `--site https://your-site.com`, so that it can see when your site uses the key.
+- **With a Dockerfile**, add `**/.commish` to `.dockerignore`. Until your site uses the key,
+  that folder holds it, and `COPY . .` would put it in your image. The command says so when
+  the line is missing. `vercel --prod` leaves these files out by itself.
+- **In Stripe**, your live webhook endpoint has to send the events in
+  [the table above](#events-from-stripe).
+
+`--host vercel` or `--host other` chooses when it guesses wrong, and saves the same key again
+if it got lost or replaced there. On Vercel, a rerun does that by itself when production has
+no `COMMISH_REFERRALS_KEY`, or when this folder is linked to another project now. If the key
+was in use before that, the command can't see when the new place uses it: it says so and
+ends with `waiting` and the reason `used_before`. Deploy, then run it again to finish. After Go
+Live, the same command replaces the key, and the earlier one stops an hour after your site
+uses the new one. `commish keys --live --help` lists the options and exit codes.
+
 ### Before Go Live
 
 With a Live key, nobody in your app notices referrals until someone presses Go Live in

@@ -20,6 +20,23 @@ export function localOrigin(value) {
   }
 }
 
+/** The origin of a public site, or null: https, a name, and nothing after it. */
+export function siteOrigin(value) {
+  try {
+    const url = new URL(value);
+    const plain =
+      url.pathname === "/" && !url.search && !url.hash && !url.username && !url.password;
+    // The last part of a name starts with a letter. An address in numbers has none.
+    const name = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
+    const named = url.hostname.length <= 253 && name.test(url.hostname);
+    return plain && named && url.protocol === "https:" && !url.port && !local.test(url.hostname)
+      ? url.origin
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 const onPath = (name, path = process.env.PATH ?? "") =>
   path.split(delimiter).some((folder) => {
     try {
@@ -31,18 +48,22 @@ const onPath = (name, path = process.env.PATH ?? "") =>
   });
 /**
  * Runs a tool of the developer's and keeps what it prints to itself. Stripe's own tool
- * would use an exported STRIPE_API_KEY, whatever it is, so no tool ever gets one.
+ * would use an exported STRIPE_API_KEY, whatever it is, so no tool ever gets one. A secret
+ * goes in as `input`, never as an argument, which other programs could read.
  */
-function runTool(command, args, { timeout, signal }) {
-  const { STRIPE_API_KEY: _, ...env } = process.env;
+function runTool(command, args, { timeout, signal, cwd, input, env: own }) {
+  const { STRIPE_API_KEY: _, ...env } = { ...process.env, ...own };
   return new Promise((settle) => {
     const child = spawn(command, args, {
+      cwd,
       env,
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
       shell: false,
       timeout,
       signal,
     });
+    // A tool that ends without reading it says so with its exit code.
+    child.stdin?.on("error", () => {}).end(input);
     let output = "";
     child.stdout.on("data", (chunk) => {
       if (output.length < 1_048_576) output += chunk;
