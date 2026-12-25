@@ -71,8 +71,9 @@ founder, platform operator or a maintainer's release-acceptance process.
 | Run read-only management automation | Explicitly approved read scopes, up to 30 days. It survives sign-out but remains subject to expiry, revocation, account suspension and manager access. |
 | Connect Stripe or accept partner terms/Page publication | The relevant account holder completes provider consent or their own participation/publication choice. CLI approval does not make those choices for them. |
 
-Longer-lived management writes exist only in Test, through an onboarding grant. No command prompts on the
-terminal: a missing input fails before any request with an error that names it.
+Longer-lived management writes exist only in Test, through an onboarding grant. Only
+`commish pass` asks questions on the terminal, and only when a person runs it at one. Everywhere
+else a missing input fails before any request with an error that names it.
 `--non-interactive` states that contract and every command accepts it; it does
 not bypass browser authentication or consent.
 `--no-open` lets an agent present the approval link instead of opening it.
@@ -836,6 +837,49 @@ and Stripe's own log of requests names it.
 | Credit Notes | Read | Seeing how much of a payment went back in another way than to the card |
 | Payment Intents, Charges | Read | Seeing which card paid, and whether it was refunded |
 | Subscriptions | Write, in Test only | Letting the command end the free month early |
+
+## Give someone a pass
+
+```sh
+npx commish@latest pass "Maya Chen"
+```
+
+This makes a pass: a metal card with one person's name on it, that gives them your
+product for a while, or for good. The command asks what they get, for how long, for a
+note on the back and how they get in, and draws the card as you go. You get a link to
+send. They open it, press once to claim it, and need no Commish account. It is free,
+works in any folder and changes nothing in it.
+
+- **The first time**, a page opens in your browser: a free account, then your business's
+  name and website. After that this computer can make, list and revoke passes and add
+  codes for them, for 30 days, and nothing else. End it sooner with `--sign-out`, or under
+  Connected agents in Commish. The sign-in is a private file, `~/.config/commish/passes.json`.
+- **The next time** it only asks for a note. The rest is the same as last time.
+- **How they get in** is a code from your own checkout, in Stripe a promotion code, that
+  works once and lasts as long as the pass says. Paste several, and each pass takes the
+  next one. Commish can't check a code, so enter one at your checkout first, and stop
+  before you finish.
+- **Whoever claims it first keeps it.** `--revoke <link>` ends a pass nobody has claimed yet,
+  and its code goes to a later pass. `--list` shows who has opened and claimed theirs.
+- Commish never contacts them on its own. You send the link, wherever you talk to them.
+  They can email a claimed pass to themselves, to open it on another device.
+
+What Commish stores: the name on the card, what they get, the note, the codes, and when the
+pass was opened and claimed, until you delete the pass. Say in the note only what the
+person may read: whoever has the link can see it.
+
+Every question has an option, so scripts and coding agents can use it too:
+
+```sh
+npx commish@latest pass "Maya Chen" --gives "Driftnote Pro" --months 12 \
+  --note "Thank you for showing us how you work." --code DRIFT-7Q2M --json
+```
+
+With `--json` or `--non-interactive` it asks nothing. The status says what is next:
+`waiting` when a person has to open `approvalUrl` first, `codes_needed` when there is no code
+left, and `made` with the `link`. Run the same command again to go on; it never makes the
+same pass twice. `--code -` reads the codes from a pipe, which keeps them out of your shell's
+history. `commish pass --help` lists the options and exit codes.
 
 ## Webhook verification and processing
 

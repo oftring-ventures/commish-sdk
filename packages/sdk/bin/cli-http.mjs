@@ -9,9 +9,10 @@ export class CliError extends Error {
 export const fail = (code) => {
   throw new CliError(code);
 };
-// The CLI never asks for input on the terminal, with or without --non-interactive: a
-// required input that was not supplied fails here, named in the form it is
-// supplied. Names are fixed text; no supplied value reaches the error.
+// Only `commish pass` asks questions on the terminal, and only a person at one. Everywhere
+// else, with or without --non-interactive, a required input that was not supplied fails
+// here, named in the form it is supplied. Names are fixed text; no supplied value reaches
+// the error.
 export const missingInput = (missing, code = "missing_input") => {
   throw new CliError(code, { missing });
 };

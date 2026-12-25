@@ -7,6 +7,7 @@ import { doctorHelp, runDoctorCommand } from "./doctor-command.mjs";
 import { runInitCommand, sdkGuide } from "./init-command.mjs";
 import { keysHelp, runKeysCommand } from "./keys-command.mjs";
 import { managementHelp, runManagementCommand } from "./management-command.mjs";
+import { passHelp, runPassCommand } from "./pass-command.mjs";
 import { runStatusCommand, statusHelp } from "./status-command.mjs";
 import { runTestCommand, testHelp } from "./test-command.mjs";
 
@@ -200,6 +201,7 @@ const defaultInputsOnly = args
   .every((arg) => ["--json", "--no-open", "--non-interactive"].includes(arg));
 const managementRunners = {
   add: runAddCommand,
+  pass: runPassCommand,
   auth: runAuthCommand,
   manage: runManagementCommand,
   keys: runKeysCommand,
@@ -458,7 +460,7 @@ if (Object.hasOwn(managementRunners, args[0])) {
     console.error(
       json
         ? JSON.stringify({ status: "error", code: "invalid_arguments" })
-        : "Usage: commish <init|setup|add|verify|status|api|auth|manage|keys|doctor|test|agent> [options] | commish --version",
+        : "Usage: commish <init|setup|add|pass|verify|status|api|auth|manage|keys|doctor|test|agent> [options] | commish --version",
     );
     process.exitCode = 1;
   } else {
@@ -468,6 +470,7 @@ if (Object.hasOwn(managementRunners, args[0])) {
         "init [--json]",
         "setup [options]",
         "add referrals [options]",
+        "pass <their name> [options]",
         "verify [--json]",
         "api [operationId] [options]",
         "auth [command]",
@@ -489,6 +492,7 @@ if (Object.hasOwn(managementRunners, args[0])) {
       diagnostics: doctorHelp(),
       onboardingStatus: statusHelp(),
       referrals: addHelp(),
+      passes: passHelp(),
       integrationVerified: false,
     };
     console.log(
@@ -496,7 +500,7 @@ if (Object.hasOwn(managementRunners, args[0])) {
         ? JSON.stringify(help)
         : "Commish developer CLI\nResuming an install? commish status [--json] reports each step, its evidence and the next action.\n\n" +
             guideText() +
-            "\n\ncommish init [--json] — setup playbook for coding agents, from a local scan of this repository (also the default).\ncommish --version — installed package version.\ncommish setup --help — configuration and noninteractive flags.\ncommish add referrals --help — add a referral widget to a Next.js app.\ncommish verify [--json] — check configured credentials and program access.\ncommish api list — discover integration operations.\ncommish auth login --help — authorize scoped management access.\ncommish manage list — discover management operations.\ncommish keys --help — create or rotate credentials privately.\ncommish keys --live --help — save the Live key for referrals with your host.\ncommish doctor --help — inspect readiness and observed integration evidence.\ncommish test --help — TEST fixtures and local webhook checks.\ncommish agent --json — versioned agent workflow guide." +
+            "\n\ncommish init [--json] — setup playbook for coding agents, from a local scan of this repository (also the default).\ncommish --version — installed package version.\ncommish setup --help — configuration and noninteractive flags.\ncommish add referrals --help — add a referral widget to a Next.js app.\ncommish pass --help — give one person your product on a card with their name.\ncommish verify [--json] — check configured credentials and program access.\ncommish api list — discover integration operations.\ncommish auth login --help — authorize scoped management access.\ncommish manage list — discover management operations.\ncommish keys --help — create or rotate credentials privately.\ncommish keys --live --help — save the Live key for referrals with your host.\ncommish doctor --help — inspect readiness and observed integration evidence.\ncommish test --help — TEST fixtures and local webhook checks.\ncommish agent --json — versioned agent workflow guide." +
             "\ncommish agent setup [--write] — plan or write this guidance into AGENTS.md and a skill file.",
     );
   }
