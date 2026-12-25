@@ -118,7 +118,14 @@ async function running(t) {
     headers,
     body: JSON.stringify({ project: "Driftnote" }),
   });
-  const world = { customer: null, given: [], broken: false, pathname: "/", effects: [] };
+  const world = {
+    customer: null,
+    given: [],
+    broken: false,
+    pathname: "/",
+    effects: [],
+    layouts: [],
+  };
   const went = [];
   world.router = { push: (path) => went.push(path), refresh: () => went.push("refresh") };
   globalThis[name] = world;
@@ -145,12 +152,14 @@ async function running(t) {
 export const usePathname = () => world.pathname;
 export const useRouter = () => world.router;
 export const Suspense = null;
+export const useLayoutEffect = (effect) => world.layouts.push(effect);
 export const useEffect = (effect) => world.effects.push(effect);\n`,
   );
   const component = write(
     "arrival.mjs",
     file("components/")
       .replace(/"(?:next\/navigation|react)"/g, '"./stubs.mjs"')
+      .replace("againMs = 5_000", "againMs = 60")
       .replace(/\(\s*<Suspense fallback=\{null\}>\s*<Arrival \/>\s*<\/Suspense>\s*\)/, "Arrival()"),
   );
   const store = new Map();
@@ -174,28 +183,36 @@ export const useEffect = (effect) => world.effects.push(effect);\n`,
   const real = globalThis.fetch;
   const fetches = (url, init) => (String(url).startsWith("/") ? post(url, init) : real(url, init));
   let address = "";
+  // Next.js only takes note of a change that comes without its own state.
+  let noted = "";
+  const nextState = { __NA: true };
   const replaceState = (state, _, url) => {
-    // Next.js only takes note of a change that comes without its own state.
-    assert.equal(state, null);
-    address = url.href;
+    address = String(url);
+    if (state === null) noted = address;
+    else assert.equal(state, nextState);
   };
   /** Opens a page in one of this browser's tabs. Answers with the address it then shows. */
-  async function visit(path, { twice = false } = {}) {
-    address = `https://driftnote.app${path}`;
+  async function visit(path, { twice = false, during } = {}) {
+    address = noted = `https://driftnote.app${path}`;
     const browser = {
       window: {
         get location() {
           return { href: address };
         },
-        history: { state: null, replaceState },
+        history: { state: nextState, replaceState },
       },
       localStorage: {
         getItem: (item) => store.get(item) ?? null,
-        setItem: (item, value) => store.set(item, value),
+        setItem(item, value) {
+          if (world.full) throw new Error("QuotaExceededError");
+          store.set(item, value);
+        },
         removeItem: (item) => store.delete(item),
       },
+      document: { hidden: false },
       fetch: fetches,
     };
+    let leave = [];
     const saved = Object.keys(browser).map((item) => [
       item,
       Object.getOwnPropertyDescriptor(globalThis, item),
@@ -204,19 +221,28 @@ export const useEffect = (effect) => world.effects.push(effect);\n`,
       Object.defineProperty(globalThis, item, { value, configurable: true, writable: true });
     try {
       world.pathname = new URL(address).pathname;
-      world.effects.length = 0;
+      world.effects.length = world.layouts.length = 0;
       const { PassArrival } = await import(`${component}?${randomUUID()}`);
       assert.equal(PassArrival(), null);
       const [effect] = world.effects;
       const count = asked.length;
-      effect();
-      if (twice) effect();
+      // What the effects of the app's own components can read, before this one's.
+      world.layouts[0]();
+      assert.doesNotMatch(address, /pass=[\w-]{43}/);
+      leave = [effect()];
+      if (twice) {
+        leave.pop()();
+        leave.push(effect());
+      }
       // Everything it does is done once nothing has changed for a while.
       for (let quiet = 0, last = count; quiet < 5; quiet += 1) {
         await new Promise((resolve) => setTimeout(resolve, 10));
         if (asked.length !== last) [quiet, last] = [0, asked.length];
       }
+      await during?.();
+      assert.equal(noted, address, "Next.js knows another address");
     } finally {
+      for (const end of leave) end();
       for (const [item, descriptor] of saved)
         if (descriptor) Object.defineProperty(globalThis, item, descriptor);
         else delete globalThis[item];
@@ -252,6 +278,30 @@ test("someone new signs up first, even in another tab, and then gets it", async 
   world.customer = "user_43";
   await visit("/welcome");
   assert.deepEqual([went, world.given.length, store.size], [["/sign-up", "refresh"], 1, 0]);
+});
+
+test("someone who signs in on the same page gets it without opening another", async (t) => {
+  const { commish, world, went, visit, store, asked, pass } = await running(t);
+  await visit(`/?pass=${commish.press(pass)}`, {
+    async during() {
+      assert.deepEqual([went, world.given.length], [["/sign-up"], 0]);
+      world.customer = "user_44";
+      for (let n = 0; n < 100 && !world.given.length; n += 1)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      const count = asked.length;
+      // It's done, so it stops looking.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      assert.equal(asked.length, count);
+    },
+  });
+  assert.deepEqual([went, world.given.length, store.size], [["/sign-up", "refresh"], 1, 0]);
+});
+
+test("a browser that keeps nothing still gives what the pass says", async (t) => {
+  const { commish, world, went, visit, asked, pass } = await running(t);
+  Object.assign(world, { customer: "user_45", full: true });
+  assert.equal(await visit(`/?pass=${commish.press(pass)}`), "/");
+  assert.deepEqual([went, world.given.length, asked], [["refresh"], 1, [200]]);
 });
 
 test("a proxy that turns signed-out people away doesn’t keep them from signing up", async (t) => {

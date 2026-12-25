@@ -85,6 +85,12 @@ export function projectKey({ stateFile, keyName, prefix, everywhere = false }) {
       stop("env_value_shadowed", { name: keyName, file: production.file });
     const key = winner(keyName);
     if (key && key.value !== saved) stop("env_value_shadowed", { name: keyName, file: key.file });
+    // In production Next.js takes .env.production.local first. Another server than Commish's
+    // own is written to .env.local, which overrules the two after it.
+    const built = [".env.production.local"];
+    if (server === defaultServer) built.push(envFile, ".env.production", ".env");
+    const there = everywhere ? inFiles(urlName, built) : null;
+    if (there && !isAddress(there)) stop("env_value_shadowed", { name: urlName, file: there.file });
     const url = winner(urlName);
     if (url && !isAddress(url)) stop("env_value_shadowed", { name: urlName, file: url.file });
     // Another server than Commish's own is written to .env.local, which overrules the rest.

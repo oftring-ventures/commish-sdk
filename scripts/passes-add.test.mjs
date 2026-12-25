@@ -276,6 +276,11 @@ test("it stops where something is in the way, and says what to do", async (t) =>
     await stopped({ ".env.production.local": `COMMISH_PASSES_KEY=cm_pass_${"a".repeat(43)}\n` }),
     /\.env\.production\.local sets another COMMISH_PASSES_KEY/,
   );
+  // The app would take a good key to the wrong place once it's built.
+  assert.match(
+    await stopped({ ".env.production.local": "COMMISH_API_URL=https://example.com/api/v1\n" }),
+    /\.env\.production\.local sets another COMMISH_API_URL/,
+  );
   assert.match(
     await stopped({ ".env": `COMMISH_PASSES_KEY=cm_live_${"a".repeat(43)}\n` }),
     /\.env has a Live key where/,
