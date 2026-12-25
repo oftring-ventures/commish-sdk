@@ -1,5 +1,6 @@
 import manifest from "../package.json" with { type: "json" };
 import { hasSdk, install, packageFrom, plainChange, writeChanges } from "./add-changes.mjs";
+import { runAddPassesCommand } from "./add-passes.mjs";
 import { argumentsFor, fail } from "./cli-http.mjs";
 import { localOrigin } from "./referrals-checks.mjs";
 import { changedLines } from "./referrals-edits.mjs";
@@ -455,6 +456,9 @@ function resultText(result, look) {
   return ["", "Stopped waiting. Run this again to go on where it stopped."];
 }
 
+const takesValue = new Set(
+  ["name", "api-url", "app-url", "stripe-url", "wait", "package"].map((name) => `--${name}`),
+);
 function optionsFrom(args) {
   const { values, positionals } = argumentsFor(
     args,
@@ -483,15 +487,18 @@ function optionsFrom(args) {
 
 /** The command as the terminal runs it. Tests give it other tools and streams. */
 export const runAddCommand = (args, io) =>
-  runReferralsCommand(
-    args,
-    {
-      help: addHelp,
-      optionsFrom,
-      run: addReferrals,
-      eventText: terminalText,
-      resultText,
-      guidance,
-    },
-    io,
-  );
+  // An option's value can be “passes” too, and then it isn't what to add.
+  args.find((word, i) => !word.startsWith("-") && !takesValue.has(args[i - 1])) === "passes"
+    ? runAddPassesCommand(args, io)
+    : runReferralsCommand(
+        args,
+        {
+          help: addHelp,
+          optionsFrom,
+          run: addReferrals,
+          eventText: terminalText,
+          resultText,
+          guidance,
+        },
+        io,
+      );

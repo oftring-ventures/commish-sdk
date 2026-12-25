@@ -883,9 +883,31 @@ history. `commish pass --help` lists the options and exit codes.
 
 ### Let your app check the pass
 
-Instead of a code, your app can let the person in. The button on such a pass leads to your
-website with `?pass=` in the address. Exchange that for what the pass gives, on your server,
-once the person is signed in:
+Instead of a code, your app can let the person in. In a Next.js App Router project (15.1 or
+later), run:
+
+```sh
+npx commish@latest add passes --plan
+npx commish@latest add passes
+```
+
+The first shows every change and makes none. The second waits until you allow your app in
+the browser, and then adds three files you own, one line in your root layout and
+`COMMISH_PASSES_KEY` in `.env.local`:
+
+- `lib/passes.ts`: what a pass gives. You write `givePass`, and with a sign-in the command
+  doesn't know also `signedInCustomer`. It knows Clerk, Better Auth and Supabase.
+- `app/api/pass/route.ts` and `components/pass-arrival.tsx`: they take the pass out of the
+  address when someone arrives, send a person who is new to your sign-up page, and use the
+  pass once they are signed in.
+
+Set the same key on your host and deploy before you send a pass that needs it
+(`commish pass "Maya Chen" --app`). The button on a pass opens the website you gave under
+Passes in Settings. If your server redirects that page, keep `?pass=` in the address.
+
+For any other app, `npx commish@latest add passes --key-only` only saves the key. The button
+on a pass leads to your website with `?pass=` in the address. Exchange that for what the
+pass gives, on your server, once the person is signed in:
 
 ```ts
 import { passes } from "@commish/sdk/passes";

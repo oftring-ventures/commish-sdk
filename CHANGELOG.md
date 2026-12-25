@@ -29,8 +29,11 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   gives them your product for a while, or for good. It draws the card in the terminal and
   gives you a link to send. The first time, a person allows the computer in the browser,
   for 30 days. `--list`, `--revoke` and `--sign-out` do the rest.
-- `@commish/sdk/passes`, for an app that lets people in without a code:
-  `passes.redeem(ticket, customerId)` answers with what the pass gives and until when, or null.
+- `commish add passes` lets a Next.js App Router project (15.1 or later) give people what
+  their pass says, without a code: three files you own and one line in your layout.
+  `--plan` shows every change first, and `--key-only` makes the key for any other app.
+- `@commish/sdk/passes`, the call those files make: `passes.redeem(ticket, customerId)`
+  answers with what the pass gives and until when, or null.
 
 ### Security
 
