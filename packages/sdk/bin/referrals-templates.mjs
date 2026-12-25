@@ -7,7 +7,8 @@ export const referralMarker = "Added by “commish add referrals”";
 /** On each function a person may have to write, until they have. */
 export const fillInMarker = "commish:fill-in";
 
-const template = (name) => readFileSync(new URL(`../templates/${name}`, import.meta.url), "utf8");
+export const template = (name) =>
+  readFileSync(new URL(`../templates/${name}`, import.meta.url), "utf8");
 const people = {
   "better-auth": "person-better-auth.ts",
   clerk: "person-clerk.ts",
@@ -16,7 +17,7 @@ const people = {
 const personBlock = /\/\/ person:start\n([\s\S]*?)\/\/ person:end\n/;
 const stripeBlock = /\/\/ stripe:start\n([\s\S]*?)\/\/ stripe:end\n/;
 
-function specifier(from, to) {
+export function specifier(from, to) {
   const path = posix.relative(posix.dirname(from), to.replace(/\.[jt]sx?$/, ""));
   return path.startsWith(".") ? path : `./${path}`;
 }

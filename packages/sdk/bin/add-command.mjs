@@ -1,8 +1,6 @@
-import { spawn } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
 import manifest from "../package.json" with { type: "json" };
-import { argumentsFor, CliError, fail } from "./cli-http.mjs";
+import { hasSdk, install, packageFrom, plainChange, writeChanges } from "./add-changes.mjs";
+import { argumentsFor, fail } from "./cli-http.mjs";
 import { localOrigin } from "./referrals-checks.mjs";
 import { changedLines } from "./referrals-edits.mjs";
 import { followReferral } from "./referrals-follow.mjs";
@@ -27,7 +25,6 @@ import {
   startState,
   stateFile,
 } from "./referrals-state.mjs";
-import { readSetupFile, replaceSetupFile, writeSetupFile } from "./setup-files.mjs";
 
 export const addHelp = () => ({
   version: 1,
@@ -195,63 +192,6 @@ async function connect(root, options) {
   return { state, client };
 }
 
-/** Whether the project already has a copy of the SDK with the referral helpers. */
-function hasSdk(root) {
-  try {
-    const own = JSON.parse(readSetupFile(root, "package.json", { profile: "configuration" }));
-    if (!own.dependencies?.["@commish/sdk"]) return false;
-  } catch {
-    return false;
-  }
-  for (let folder = realpathSync(root); ; folder = dirname(folder)) {
-    const path = "node_modules/@commish/sdk";
-    if (existsSync(join(folder, path))) return existsSync(join(folder, path, "dist/referrals.js"));
-    if (dirname(folder) === folder) return false;
-  }
-}
-const adders = {
-  pnpm: ["add", "--save-exact"],
-  npm: ["install", "--save-exact"],
-  yarn: ["add", "--exact"],
-  bun: ["add", "--exact"],
-};
-async function install(root, manager, { spec, named }, { notify, signal, launch = spawn }) {
-  // One that was named can hold something else than the one that is there.
-  if (hasSdk(root) && !named) return;
-  const here = manager === "pnpm" && existsSync(join(root, "pnpm-workspace.yaml"));
-  const args = [...adders[manager], ...(here ? ["--workspace-root"] : []), spec];
-  const run = [manager, ...args].join(" ");
-  notify({ status: "installing", run });
-  const code = await new Promise((settle) => {
-    const child = launch(manager, args, { cwd: root, stdio: "ignore", shell: false, signal });
-    child.once("error", () => settle(1));
-    child.once("exit", settle);
-  });
-  if (signal.aborted) fail("interrupted");
-  if (code !== 0 || !hasSdk(root)) throw new CliError("install_failed", { run });
-}
-
-const plainChange = ({ path, before, after }) => ({
-  status: "change",
-  path,
-  lines: changedLines(before, after).map(([sign, number, text]) => `${sign}${number} ${text}`),
-});
-/** Writes what is missing, one whole file at a time, so a stopped run can go on. */
-function write(root, name, reward, notify) {
-  let plan = planReferrals(readProject(root, { name }), reward);
-  for (const { path, body } of plan.files.filter((file) => !file.exists))
-    writeSetupFile(root, path, body, { directoryMode: 0o755 });
-  for (let round = 0; round < 50; round += 1) {
-    // Read again after each change, because two of them can be in one file.
-    plan = planReferrals(readProject(root, { name }), reward);
-    const [edit] = plan.steps.flatMap((step) => step.edits);
-    if (!edit) return plan;
-    notify({ ...plainChange(edit), edit });
-    replaceSetupFile(root, edit.path, edit.before, edit.after);
-  }
-  return fail("setup_file_conflict");
-}
-
 const publicStep = ({ id, title, file, missing }) => ({
   step: id,
   title,
@@ -273,7 +213,7 @@ export async function addReferrals(root, options, tools) {
       projectName: plan.appName,
       found: foundIn(project),
       steps,
-      installs: hasSdk(root) && !options.named ? null : "@commish/sdk",
+      installs: hasSdk(root, "referrals") && !options.named ? null : "@commish/sdk",
       newFiles: plan.files.filter((file) => !file.exists).map(({ path }) => path),
       changes: plan.steps
         .flatMap((step) => step.edits)
@@ -293,8 +233,12 @@ export async function addReferrals(root, options, tools) {
   if (given) notify({ status: "reward", reward: given });
   saveKey(root, state, defaultServer);
   notify({ status: "step_added", ...steps[0] });
-  await install(root, project.manager, options, tools);
-  const added = write(root, options.name, reward, notify);
+  await install(root, project.manager, { ...options, part: "referrals" }, tools);
+  const added = writeChanges(
+    root,
+    () => planReferrals(readProject(root, { name: options.name }), reward),
+    notify,
+  );
   const missing = added.steps.flatMap((step) =>
     step.missing.map((todo) => ({ step: step.id, ...todo })),
   );
@@ -519,8 +463,7 @@ function optionsFrom(args) {
   );
   if (values.help) return { help: true };
   if (positionals.join() !== "referrals") fail("invalid_arguments");
-  const spec = values.package === undefined ? null : resolve(values.package);
-  if (spec && !(spec.endsWith(".tgz") && existsSync(spec))) fail("invalid_package");
+  const own = packageFrom(values.package, manifest.version);
   const server = serverFrom(values["api-url"] ?? defaultServer);
   const [appUrl, stripeUrl] = [values["app-url"], values["stripe-url"]].map((value) =>
     value === undefined ? undefined : (localOrigin(value) ?? fail("invalid_app_url")),
@@ -534,8 +477,7 @@ function optionsFrom(args) {
     noOpen: values["no-open"] === true,
     nonInteractive: values["non-interactive"] === true,
     server,
-    spec: spec ?? `@commish/sdk@${manifest.version}`,
-    named: spec !== null,
+    ...own,
   };
 }
 
