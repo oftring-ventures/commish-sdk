@@ -3,6 +3,14 @@
 Notable changes to `@commish/sdk`, `@commish/next`, and `commish`, which release
 together with one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Old partner links keep working after a business imports its partners from Lemon Squeezy.
+  `captureReferral` and `CommishProvider` read the code in `?aff=1042` with a Live key and
+  credit the partner who holds it.
+
 ## 0.12.0 - 2026-12-25
 
 ### Added

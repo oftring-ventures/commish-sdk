@@ -34,12 +34,14 @@ export function createAttributionHandler(options: {
     const previousAttributionId = (await cookies()).get(COMMISH_COOKIE)?.value;
     let idempotencyBody = body;
     let forwardedBody = body;
+    let oldCode = false;
     try {
       const parsed: unknown = JSON.parse(body);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         const { previousAttributionId: _untrusted, ...capture } = parsed as Record<string, unknown>;
         void _untrusted;
         idempotencyBody = JSON.stringify(capture);
+        oldCode = "code" in capture && !("token" in capture);
         forwardedBody = JSON.stringify({
           ...capture,
           ...(previousAttributionId && /^atr_[A-Za-z0-9_-]{12,}$/.test(previousAttributionId)
@@ -84,6 +86,9 @@ export function createAttributionHandler(options: {
         { status: 502 },
       );
     }
+    // A link from before the business moved to Commish, whose code no partner earns from:
+    // nothing to keep, and nothing that went wrong.
+    if (oldCode && response.status === 404) return NextResponse.json({ data: { captured: false } });
     let payload: unknown;
     try {
       payload = responseText ? JSON.parse(responseText) : undefined;
