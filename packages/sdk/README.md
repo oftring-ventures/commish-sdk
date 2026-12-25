@@ -881,6 +881,45 @@ left, and `made` with the `link`. Run the same command again to go on; it never 
 same pass twice. `--code -` reads the codes from a pipe, which keeps them out of your shell's
 history. `commish pass --help` lists the options and exit codes.
 
+### Let your app check the pass
+
+Instead of a code, your app can let the person in. The button on such a pass leads to your
+website with `?pass=` in the address. Exchange that for what the pass gives, on your server,
+once the person is signed in:
+
+```ts
+import { passes } from "@commish/sdk/passes";
+
+const pass = await passes.redeem(params.pass, user.id);
+if (pass) await givePlan(user, pass.gives, { until: pass.until });
+```
+
+- The first customer who uses a pass keeps it. Asking again for the same one answers the
+  same, so a reload or a crash can't lose the gift. Save it so that twice does no harm;
+  `pass.id` stays the same.
+- `null` means there is nothing to give: no pass in the address, one that is over, one that
+  another customer used, or an address older than ten minutes. The person can press the
+  button on their pass again.
+- If they have to sign in first, keep `?pass=` in the address on the way.
+- `pass.until` is when the gift ends, or null for good. It is noon UTC on the day after the
+  last one, so that day counts in full wherever they are. Your app ends the gift.
+- It throws a `PassesError` when Commish can't be asked. A reload tries again.
+- It reads `COMMISH_PASSES_KEY`. That key can exchange passes and nothing else, and works
+  until someone revokes it under Connected agents. Only a SHA-256 of your customer's ID
+  leaves your app, never the ID, a name or an email address.
+
+In another language, send the same request yourself:
+
+```sh
+curl https://app.commish.sh/api/v1/passes/redeem \
+  -H "Authorization: Bearer $COMMISH_PASSES_KEY" -H "Content-Type: application/json" \
+  -d '{"ticket":"<pass from the address>","customer":"<SHA-256 of your customer’s ID, in hex>"}'
+```
+
+`data.status` is `redeemed`, with `data.pass` (`id`, `gives`, `months` and `goodThrough`, the
+last day as `2027-12-31` or null), or `taken`, `ended` or `unknown` when there is nothing to
+give.
+
 ## Webhook verification and processing
 
 The envelope is `{ id, type, mode, createdAt, data }`. Payload subject fields are

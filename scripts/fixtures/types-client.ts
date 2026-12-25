@@ -8,6 +8,7 @@ import {
   type PublicWebhookDelivery,
   type RefundReversalReceipt,
 } from "@commish/sdk";
+import { Passes, PassesError, passes, type RedeemedPass } from "@commish/sdk/passes";
 import { createReferrals, type ReferralCustomer } from "@commish/sdk/referrals";
 
 const customer: CustomerIdentifyInput = { externalId: "buyer" };
@@ -142,3 +143,15 @@ async function referrals() {
   void params;
 }
 void referrals;
+
+async function pass(params: { pass?: string | string[] }) {
+  const pass: RedeemedPass | null = await passes.redeem(params.pass, "user_42");
+  const until: Date | null | undefined = pass?.until;
+  try {
+    await new Passes({ key: "cm_pass_…" }).redeem("ticket", 42);
+  } catch (error) {
+    if (error instanceof PassesError) return error.code;
+  }
+  return until?.toISOString();
+}
+void pass;
