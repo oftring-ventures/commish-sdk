@@ -17,6 +17,8 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   its app key and the value for RevenueCat's webhook, and waits until RevenueCat reaches
   Commish. The app itself uses
   [CommishKit](https://github.com/oftring-ventures/commish-swift), without server code.
+- `commish status` and `commish test rehearsal` know such an app: its own steps, the
+  owner's test code, and what is missing when a test purchase doesn't pass.
 - Six operations in `commish manage`: `applications.set_checkout`, `applications.set_app`,
   `app_keys.create`, `revenuecat.get`, `revenuecat.set_value` and `programs.mark_tested`,
   which records a test that passed, for a website too.

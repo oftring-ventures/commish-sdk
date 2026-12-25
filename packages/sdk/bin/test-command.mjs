@@ -18,7 +18,7 @@ export const testHelp = () => ({
   webhook:
     "Signs a synthetic TEST conversion.created event with COMMISH_WEBHOOK_SIGNING_SECRET; verifies only local receiver HTTP acceptance, not a stored conversion, real delivery or payout.",
   rehearsal:
-    "Creates the approving owner's Test partnership on an active program and returns its referralUrl, using a management grant with programs.write (the onboarding grant from setup works). The owner needs no creator role: an owner who is not a creator rehearses with a private test profile the server prepares. Only an owner who is a creator without a profile names a handle with --handle. Opening the link and buying in Test is still the proof.",
+    "Creates the approving owner's Test partnership on an active program and returns its referralUrl, using a management grant with programs.write (the onboarding grant from setup works). The owner needs no creator role: an owner who is not a creator rehearses with a private test profile the server prepares. Only an owner who is a creator without a profile names a handle with --handle. Opening the link and buying in Test is still the proof. For a product that sells in an iPhone app it also returns testCode, which the owner enters in the app on an iPhone before buying in Apple's sandbox.",
   output: "JSON only; no signing or integration secret is printed",
 });
 export async function executeTest(args, options = {}) {
@@ -98,7 +98,8 @@ export async function executeTest(args, options = {}) {
         (data.activatedAt !== undefined &&
           (typeof data.activatedAt !== "string" ||
             !Number.isFinite(Date.parse(data.activatedAt)))) ||
-        (data.replayed !== undefined && typeof data.replayed !== "boolean")
+        (data.replayed !== undefined && typeof data.replayed !== "boolean") ||
+        (data.testCode !== undefined && !/^TEST-[2-9A-HJKMNP-Z]{5}$/.test(data.testCode))
       )
         fail("invalid_response");
       // Print only the validated, non-secret fields: never the server's whole object.
@@ -113,6 +114,7 @@ export async function executeTest(args, options = {}) {
           "status",
           "activatedAt",
           "replayed",
+          "testCode",
         ]
           .filter((name) => data[name] !== undefined)
           .map((name) => [name, data[name]]),
@@ -124,8 +126,9 @@ export async function executeTest(args, options = {}) {
         mode: "test",
         data: receiptData,
         integrationVerified: false,
-        nextAction:
-          "Open referralUrl, complete a Test purchase in your product, then read the conversion and commission with commish doctor --program.",
+        nextAction: receiptData.testCode
+          ? "Enter testCode in the app on an iPhone, buy in Apple's sandbox, then run commish status. An app has no link to open: ignore referralUrl."
+          : "Open referralUrl, complete a Test purchase in your product, then read the conversion and commission with commish doctor --program.",
       };
     } catch (error) {
       // These need the owner, not a retry: say exactly what to do.

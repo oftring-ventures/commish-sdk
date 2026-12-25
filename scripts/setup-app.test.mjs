@@ -31,6 +31,8 @@ import { planSetup } from "../packages/sdk/bin/setup-plan.mjs";
 import { openSetupProgress, setupFingerprint } from "../packages/sdk/bin/setup-progress.mjs";
 import { provisionSetup } from "../packages/sdk/bin/setup-provisioning.mjs";
 import { runSetup } from "../packages/sdk/bin/setup-workflow.mjs";
+import { executeStatus, runStatusCommand } from "../packages/sdk/bin/status-command.mjs";
+import { executeTest } from "../packages/sdk/bin/test-command.mjs";
 
 const workspaceId = "wrk_123456789012",
   applicationId = "app_123456789012",
@@ -690,4 +692,278 @@ test("the text names the file with the value, the key for the app, and each refu
     assert.equal(failed, 1);
     assert.match(said, expected, refusal);
   }
+});
+
+// What setup leaves for an app, and a server that answers status.
+const statusServer = (facts) => {
+  const token = `cm_mgmt_test_${"a".repeat(43)}`,
+    hash = tokenHash(token),
+    base = "https://app.commish.sh/api/management/v1",
+    requests = [];
+  const proposal = {
+    challengeHash: hash,
+    workspaceId,
+    applicationId: null,
+    mode: "test",
+    kind: "onboarding",
+    scopes: facts.scopes ?? setupAppOnboardingScopes,
+    expiresIn: 86400,
+  };
+  const path = `.commish/management/${hash.slice(0, 24)}/authorization.json`;
+  const envelope = (operation, result) =>
+    Response.json({
+      data: {
+        protocol: "commish-management-v1",
+        operation,
+        workspaceId,
+        applicationId: null,
+        mode: "test",
+        result,
+      },
+    });
+  return {
+    path,
+    file: `${JSON.stringify({ version: 1, baseUrl: base, token, proposal })}\n`,
+    requests,
+    fetcher: async (url) => {
+      const route = url.slice(base.length);
+      requests.push(route);
+      if (route === "/grants")
+        return Response.json({
+          data: {
+            protocol: "commish-management-v1",
+            requestId: hash,
+            id: `mgt_${hash.slice(0, 24)}`,
+            pairingCode: `${hash.slice(0, 4)}-${hash.slice(4, 8)}`.toUpperCase(),
+            workspaceId,
+            applicationId: null,
+            mode: "test",
+            kind: "onboarding",
+            scopes: proposal.scopes,
+            expiresIn: 86400,
+            status: "authorized",
+            requestExpiresAt: "2099-01-01T00:00:00Z",
+            expiresAt: "2099-01-01T01:00:00Z",
+          },
+        });
+      if (route === "/revenuecat.get")
+        return envelope("revenuecat.get", {
+          connection: { address: webhookUrl, valueNumber: 1, reachedAt: null },
+        });
+      const check = (code, met) => ({ code, status: met ? "met" : "unmet" });
+      return envelope("diagnostics.get", {
+        report: {
+          version: 1,
+          mode: "test",
+          programId,
+          status: "incomplete",
+          integrationVerified: false,
+          unmetConditions: [],
+          testActivatedAt: facts.activatedAt ?? null,
+          checks: [
+            check("program_active", facts.active),
+            check("active_terms", facts.active),
+            check("app_listing", true),
+            check("app_key", true),
+            check("revenuecat_connected", facts.connected),
+            check("app_test_purchase", facts.test?.purchase),
+            { code: "verified_origin", status: "not_applicable" },
+            { code: "related_webhook_delivered", status: "not_applicable" },
+          ],
+        },
+        appTest: {
+          programId,
+          code: null,
+          entry: null,
+          purchase: null,
+          unmatched: null,
+          activation: null,
+          ready: false,
+          ...facts.test,
+        },
+      });
+    },
+  };
+};
+function installed(t, { withConfig = true, finished = true } = {}) {
+  const root = directory(t);
+  if (withConfig) writeFileSync(join(root, "commish.setup.json"), JSON.stringify(input));
+  const progress = openSetupProgress(root, config);
+  progress.save("workspace", { id: workspaceId });
+  progress.save("application", { id: applicationId });
+  progress.save("checkout", { kind: "app" });
+  progress.save("program", { id: programId });
+  if (finished) progress.save("app", { id: applicationId });
+  return root;
+}
+const place = (root, path, text) => {
+  mkdirSync(join(root, path, ".."), { recursive: true });
+  writeFileSync(join(root, path), text, { mode: 0o600 });
+};
+async function status(root, facts) {
+  const f = statusServer(facts);
+  place(root, f.path, f.file);
+  const result = await executeStatus([], { root, env: {}, fetcher: f.fetcher });
+  return {
+    result,
+    requests: f.requests,
+    tail: ` --auth-file ${f.path} --mode test --json`,
+    steps: Object.fromEntries(result.steps.map((step) => [step.step, step])),
+    options: { root, env: {}, fetcher: f.fetcher },
+  };
+}
+
+test("status names an app's own steps, from RevenueCat to the recorded test", async (t) => {
+  const root = installed(t),
+    value = `cm_rc_${"v".repeat(43)}`,
+    file = `.commish/revenuecat/${workspaceId}-1.txt`;
+  place(root, file, `${value}\n`);
+  // Not taken by Commish yet, as far as this folder knows.
+  assert.equal((await status(root, {})).result.next.authorizationHeaderFile, null);
+  place(root, file.replace("txt", "json"), `${JSON.stringify({ valueHash: tokenHash(value) })}\n`);
+  const waiting = await status(root, {});
+  assert.deepEqual(
+    waiting.result.steps.map((step) => `${step.step}:${step.status}`),
+    [
+      "configuration:met",
+      "setup_approved:met",
+      "resources_provisioned:met",
+      "management_access:met",
+      "app_on_record:met",
+      "app_key:met",
+      "revenuecat_connected:unmet",
+      "program_active:unmet",
+      "rehearsal:unmet",
+      "app_test_purchase:unmet",
+      "integration_activated:unmet",
+      "webhook_delivery:not_applicable",
+    ],
+  );
+  assert.equal(waiting.result.nextStep, "revenuecat_connected");
+  assert.deepEqual(waiting.result.next, {
+    kind: "browser",
+    url: "https://app.revenuecat.com",
+    actor: "workspace_owner_or_admin",
+    action: "add_the_webhook_and_send_its_test_event",
+    webhookUrl,
+    authorizationHeaderFile: file,
+  });
+  const lines = [];
+  await runStatusCommand([], { ...waiting.options, out: (line) => lines.push(line) });
+  assert.match(lines[0], new RegExp(`Webhook URL: ${webhookUrl}\\n.*the line in ${file}`));
+  assert(!`${JSON.stringify(waiting.result)}${lines[0]}`.includes(value));
+
+  // Connected: nothing more is read, and the rehearsal gives the code.
+  const connected = await status(root, { connected: true, active: true });
+  assert.deepEqual(connected.requests, ["/grants", `/diagnostics.get?programId=${programId}`]);
+  assert.equal(connected.result.nextStep, "rehearsal");
+  assert.equal(
+    connected.result.next.command,
+    `commish test rehearsal --program ${programId}${connected.tail}`,
+  );
+  assert.match(connected.result.next.followedBy.guidance, /testCode in the app on an iPhone/);
+
+  const at = "2026-12-29T12:00:00.000Z",
+    later = "2026-12-29T12:05:00.000Z",
+    entry = { at, customer: "private-fixture", signed: true, listedApp: true };
+  for (const [test, expected] of [
+    [{ entry: null }, /Enter the test code/],
+    [{ entry: { ...entry, signed: false, listedApp: false } }, /simulator/],
+    [{ entry: { ...entry, listedApp: false } }, /another bundle ID/],
+    [{ entry }, /Buy in Apple's sandbox/],
+    [{ entry, unmatched: { at: later, customer: "private-fixture" } }, /who had entered none/],
+    // Somebody's older purchase says nothing about this test.
+    [{ entry, unmatched: { at, customer: "private-fixture" } }, /^Buy in Apple's sandbox/],
+    [{ entry, purchase: { at, trial: true } }, /isn't reaching Commish/],
+  ]) {
+    const { result } = await status(root, {
+      connected: true,
+      active: true,
+      test: { code: "TEST-ABCDE", ...test },
+    });
+    assert.equal(result.nextStep, "app_test_purchase");
+    assert.match(result.next.guidance, expected);
+    assert(!JSON.stringify(result).includes("private-fixture"));
+  }
+  const passed = { code: "TEST-ABCDE", entry, purchase: { at, trial: true } };
+  const ready = await status(root, {
+    connected: true,
+    active: true,
+    test: { ...passed, ready: true },
+  });
+  assert.equal(ready.steps.app_test_purchase.status, "met");
+  assert.deepEqual(ready.result.next, {
+    kind: "command",
+    command: `commish manage programs.mark_tested --body-file commish-tested.json${ready.tail}`,
+    bodyFile: "commish-tested.json",
+    body: { programId },
+  });
+  const done = await status(root, {
+    connected: true,
+    active: true,
+    activatedAt: at,
+    test: { ...passed, activation: { id: "pia_123456789012", activatedAt: at } },
+  });
+  assert.deepEqual([done.result.status, done.result.next], ["complete", null]);
+});
+
+test("status says to run setup again when it stopped before the app was in place", async (t) => {
+  const { result, steps } = await status(installed(t, { finished: false }), {});
+  assert.equal(steps.resources_provisioned.status, "unmet");
+  assert.equal(result.nextStep, "resources_provisioned");
+  assert.match(result.next.command, /^commish setup /);
+  // Before setup began, an unfinished configuration already says which steps there are.
+  const root = directory(t),
+    { terms: _, ...unfinished } = input;
+  writeFileSync(join(root, "commish.setup.json"), JSON.stringify(unfinished));
+  const early = await executeStatus([], {
+    root,
+    env: {},
+    fetcher: () => assert.fail("no request"),
+  });
+  assert(early.steps.some((step) => step.step === "app_key"));
+  assert(!early.steps.some((step) => step.step === "stripe_connected"));
+});
+
+test("status goes on without the configuration, the value's file or the scope to read it", async (t) => {
+  const root = installed(t, { withConfig: false });
+  const { steps } = await status(root, {});
+  assert.equal(steps.app_key.status, "met");
+  assert(!Object.hasOwn(steps, "stripe_connected"));
+  assert.equal(steps.revenuecat_connected.next.authorizationHeaderFile, null);
+  const narrow = await status(installed(t), { scopes: ["diagnostics.read"] });
+  assert(!narrow.requests.includes("/revenuecat.get"));
+  assert.match(narrow.steps.revenuecat_connected.next.command, /^commish setup /);
+});
+
+test("the rehearsal prints an app's test code and what to do with it", async (t) => {
+  const answer = (testCode) => ({
+    root: directory(t),
+    env: { COMMISH_MANAGEMENT_TOKEN: `cm_mgmt_test_${"a".repeat(43)}` },
+    fetcher: async () =>
+      Response.json({
+        data: {
+          protocol: "commish-management-v1",
+          operation: "programs.rehearse",
+          workspaceId,
+          applicationId: null,
+          mode: "test",
+          result: {
+            workspaceId,
+            programId,
+            membershipId: "mbr_123456789012",
+            status: "active",
+            programSlug: "fernway",
+            creatorHandle: "fern-test",
+            referralUrl: "https://app.commish.sh/p/test/fernway/fern-test",
+            testCode,
+          },
+        },
+      }),
+  });
+  const args = ["rehearsal", "--program", programId];
+  const { data, nextAction } = await executeTest(args, answer("TEST-ABCDE"));
+  assert.equal(data.testCode, "TEST-ABCDE");
+  assert.match(nextAction, /^Enter testCode in the app on an iPhone/);
+  await assert.rejects(executeTest(args, answer("private-fixture")), /invalid_response/);
 });
