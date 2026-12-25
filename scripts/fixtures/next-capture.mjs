@@ -122,6 +122,10 @@ export async function captureRequestProbe(runApp) {
       const unknown = await send();
       assert.equal(unknown.status, 404);
       await unknown.text();
+      reply = { status: 404, body: "<h1>Not found</h1>" };
+      const misconfigured = await send({}, old);
+      assert.equal(misconfigured.status, 404);
+      assert.equal((await misconfigured.json()).error.code, "attribution_capture_failed");
       reply = { status: 200, body: JSON.stringify(payload) };
       const kept = await send({}, old);
       assert.deepEqual(await kept.json(), { data: { captured: true, expiresAt: expiry } });

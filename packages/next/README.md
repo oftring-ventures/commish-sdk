@@ -117,7 +117,8 @@ to set up.
 - A code no partner earns from changes nothing: the route answers `captured: false`.
 - A route of your own that calls `POST /v1/attributions/capture` gets
   `{ code, origin, applicationId }` in place of `{ token, applicationId }`. Pass it on as
-  it came. A `404` means that no partner earns from the code.
+  it came. A `404` with the code `not_found` means that no partner
+  earns from it.
 
 ## Agent-driven installation and Checkout
 

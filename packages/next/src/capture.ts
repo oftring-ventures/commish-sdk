@@ -86,15 +86,20 @@ export function createAttributionHandler(options: {
         { status: 502 },
       );
     }
-    // A link from before the business moved to Commish, whose code no partner earns from:
-    // nothing to keep, and nothing that went wrong.
-    if (oldCode && response.status === 404) return NextResponse.json({ data: { captured: false } });
     let payload: unknown;
     try {
       payload = responseText ? JSON.parse(responseText) : undefined;
     } catch {
       payload = undefined;
     }
+    // A link from before the business moved to Commish, whose code no partner earns from:
+    // nothing to keep, and nothing that went wrong. A 404 of another kind is a failure.
+    if (
+      oldCode &&
+      response.status === 404 &&
+      (payload as { error?: { code?: unknown } } | undefined)?.error?.code === "not_found"
+    )
+      return NextResponse.json({ data: { captured: false } });
     if (!response.ok)
       return NextResponse.json(
         payload && typeof payload === "object"
