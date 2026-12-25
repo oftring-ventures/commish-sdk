@@ -1253,6 +1253,52 @@ commish manage programs.activate --body-file activate.json \
   --auth-file .commish/management/REQUEST/authorization.json --mode test --json
 ```
 
+#### Bring partners over from Lemon Squeezy
+
+A business that leaves Lemon Squeezy brings its affiliates as one list, chooses who to
+invite, and confirms it. Everything happens in Live, with a credential for the whole
+workspace:
+
+```sh
+commish auth login --workspace wrk_123456789012 --workspace-scope \
+  --scopes invitations.read,invitations.write,programs.read --mode live \
+  --no-open --non-interactive --json
+```
+
+A write session lasts ten minutes. When it has run out, sign in again: the list waits.
+Every command below takes `--mode live --auth-file .commish/management/REQUEST/authorization.json`.
+
+1. Make an API key in Lemon Squeezy with test mode off, and have the person put it in
+   `.commish/.env.lemon-squeezy.local`: `{ "source": "lemon_squeezy", "key": "..." }`. That key
+   can do anything in the store. Commish uses it for one read and doesn't keep it. Never pass
+   it as an argument or paste it into a chat. Git ignores the file once `auth login` has run
+   here, and `vercel --prod` leaves out files with such a name.
+2. Read the affiliates, then delete the file. When the answer is `kind: "stores"`, add the
+   `storeId` to the file and ask again first.
+
+   ```sh
+   commish manage partner_imports.create --body-file .commish/.env.lemon-squeezy.local \
+     --mode live --auth-file .commish/management/REQUEST/authorization.json --json
+   ```
+
+3. `manage partner_imports.get` shows each person, their `state` and whether they are
+   `chosen`. `manage partner_imports.choose` sets who is, by their ids: only people whose
+   `standing` is `active`.
+4. Show the person who gets an email, on which offer and at what rate, and wait for their
+   yes. `manage partner_imports.send` then names all of it: `importId`, `people` (everyone
+   chosen whose `state` is `new`), `programId`, `expectedTermVersion` (the offer's
+   `activeTermVersion` in `manage programs.list`), and `basisPoints` for a rate of their own
+   or `null` for the offer's. If any of it changed since, nothing is sent and the answer is
+   `partner_import_changed` or `conflict`.
+5. `manage partner_imports.list` says who joined and who can earn. Two weeks later it says
+   `reminder: "ready"`. `manage partner_imports.remind` then sends the list's one reminder.
+   It takes the same `importId` and `programId`, and `expectedTermVersion` as it is that day.
+
+`manage schema partner_imports.send` prints the exact fields, and so for every operation.
+Nobody is emailed twice, so `send` and `remind` can be repeated as they were when an
+answer is lost. A list from a file can be brought, and isn't sent yet
+(`partner_import_file_held`).
+
 A refused file fails before any request with `code: "invalid_body_file"` and a
 fixed `reason` and `guidance`; the path and the file's contents are never echoed:
 

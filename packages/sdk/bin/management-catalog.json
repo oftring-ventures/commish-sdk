@@ -756,6 +756,212 @@
       },
       "response": "application/json"
     },
+    "partner_imports.get": {
+      "method": "GET",
+      "path": "/api/management/v1/partner_imports.get",
+      "scope": "invitations.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "partner_imports.list": {
+      "method": "GET",
+      "path": "/api/management/v1/partner_imports.list",
+      "scope": "invitations.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "partner_imports.create": {
+      "method": "POST",
+      "path": "/api/management/v1/partner_imports.create",
+      "scope": "invitations.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "const": "file"
+              },
+              "fileName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "rows": {
+                "minItems": 1,
+                "maxItems": 1000,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "earnedCents": {
+                      "type": "number"
+                    },
+                    "standing": {
+                      "type": "string",
+                      "enum": ["active", "pending", "disabled"]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["source", "fileName", "rows"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "const": "lemon_squeezy"
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "storeId": {
+                "type": "string",
+                "pattern": "^[0-9]{1,12}$"
+              }
+            },
+            "required": ["source", "key"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "response": "application/json"
+    },
+    "partner_imports.choose": {
+      "method": "POST",
+      "path": "/api/management/v1/partner_imports.choose",
+      "scope": "invitations.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "people": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^pip_[0-9a-f]{32}$"
+            }
+          }
+        },
+        "required": ["people"],
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "partner_imports.discard": {
+      "method": "POST",
+      "path": "/api/management/v1/partner_imports.discard",
+      "scope": "invitations.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "partner_imports.send": {
+      "method": "POST",
+      "path": "/api/management/v1/partner_imports.send",
+      "scope": "invitations.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "people": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^pip_[0-9a-f]{32}$"
+            }
+          },
+          "programId": {
+            "type": "string",
+            "pattern": "^prg_[A-Za-z0-9_-]{12,}$"
+          },
+          "expectedTermVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "basisPoints": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "importId": {
+            "type": "string",
+            "pattern": "^pim_[0-9a-f]{32}$"
+          }
+        },
+        "required": ["people", "programId", "expectedTermVersion", "basisPoints", "importId"],
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "partner_imports.remind": {
+      "method": "POST",
+      "path": "/api/management/v1/partner_imports.remind",
+      "scope": "invitations.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "programId": {
+            "type": "string",
+            "pattern": "^prg_[A-Za-z0-9_-]{12,}$"
+          },
+          "expectedTermVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "importId": {
+            "type": "string",
+            "pattern": "^pim_[0-9a-f]{32}$"
+          }
+        },
+        "required": ["programId", "expectedTermVersion", "importId"],
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
     "webhooks.list": {
       "method": "GET",
       "path": "/api/management/v1/webhooks.list",
