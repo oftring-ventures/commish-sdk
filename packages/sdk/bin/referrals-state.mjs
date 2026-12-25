@@ -158,3 +158,10 @@ export const { savedKey, checkValues, readState, startState, clearState, saveKey
   keyName,
   prefix: "cm_test_rk_",
 });
+export const passKeys = projectKey({
+  stateFile: ".commish/passes/.env.setup.local",
+  keyName: "COMMISH_PASSES_KEY",
+  prefix: "cm_pass_",
+  // There is one key for Test and Live, so the app must not read another once it's built either.
+  everywhere: true,
+});
