@@ -34,6 +34,12 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   GHSA-vvgp-ww4w-46vf. Next.js applications must upgrade to 16.4.6 or later
   in the 16.x line before installing this release.
 
+### Fixed
+
+- `withCommishStripeMetadata` in `@commish/next` accepts a variable typed as Stripe's
+  `Checkout.SessionCreateParams`, for one-time payments and subscriptions. TypeScript
+  refused it before. Nothing changes at run time.
+
 ## 0.11.0 - 2026-12-03
 
 ### Added

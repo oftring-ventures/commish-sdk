@@ -38,7 +38,7 @@ async function archive(version) {
 
 /**
  * Compiles these files, strictly, beside one real version of Stripe's package and
- * the built SDK. Answers what the compiler said, or null without a network.
+ * both built packages. Answers what the compiler said, or null without a network.
  */
 export async function compileWithStripe(t, version, files) {
   const bytes = await archive(version);
@@ -58,8 +58,13 @@ export async function compileWithStripe(t, version, files) {
     join(root, "node_modules/stripe"),
     "--strip-components=1",
   ]);
-  for (const path of ["package.json", "dist"])
-    cpSync(join(sdk, path), join(root, "node_modules/@commish/sdk", path), { recursive: true });
+  for (const name of ["sdk", "next"]) {
+    const source = fileURLToPath(new URL(`../../packages/${name}`, import.meta.url));
+    for (const path of ["package.json", "dist"])
+      cpSync(join(source, path), join(root, "node_modules/@commish", name, path), {
+        recursive: true,
+      });
+  }
   mkdirSync(join(root, "node_modules/@types"));
   symlinkSync(join(sdk, "node_modules/@types/node"), join(root, "node_modules/@types/node"));
   for (const [path, body] of Object.entries(files)) write(path, body);

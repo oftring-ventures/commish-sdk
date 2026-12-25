@@ -12,11 +12,33 @@ const [written] = referralFiles(
   projectParser(next),
 );
 for (const version of Object.keys(stripeVersions))
-  test(`Stripe ${version} accepts the fields a friend’s checkout gives back`, async (t) => {
+  test(`Stripe ${version} accepts the fields the checkout helpers give back`, async (t) => {
     const said = await compileWithStripe(t, version, {
       "checkout.ts": `import { createReferrals } from "@commish/sdk/referrals";
 import Stripe from "stripe";
 ${checkoutUses(version, (fields) => `await createReferrals().checkout("friend-1", ${fields}, stripe)`)}`,
+      "metadata.ts": `import Stripe from "stripe";
+import { withCommishStripeMetadata } from "@commish/next";
+declare const stripe: Stripe;
+const payment: Stripe.Checkout.SessionCreateParams = { mode: "payment" };
+const subscription: Stripe.Checkout.SessionCreateParams = {
+  mode: "subscription", subscription_data: { trial_period_days: 7 },
+};
+stripe.checkout.sessions.create(await withCommishStripeMetadata(payment));
+stripe.checkout.sessions.create(await withCommishStripeMetadata(subscription));
+const inline = await withCommishStripeMetadata({
+  mode: "subscription", subscription_data: { description: "Team" },
+});
+inline.subscription_data.description.toUpperCase();
+// @ts-expect-error The helper must preserve the field's type.
+inline.subscription_data.description.toFixed();
+// @ts-expect-error Subscription fields cannot be an array.
+await withCommishStripeMetadata({ subscription_data: [] });
+// @ts-expect-error Subscription fields cannot be a function.
+await withCommishStripeMetadata({ subscription_data: () => ({}) });
+// @ts-expect-error Stripe metadata cannot contain booleans.
+await withCommishStripeMetadata({ subscription_data: { metadata: { invalid: true } } });
+`,
       "referrals.ts": written.body,
       "next.d.ts": `declare module "next/server" { export function after(work: () => unknown): void }
 declare module "next/headers" {
