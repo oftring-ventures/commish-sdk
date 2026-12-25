@@ -25,6 +25,10 @@ together with one version. The format follows [Keep a Changelog](https://keepach
 - `commish keys --live` makes the Live key for referrals and saves it with your host's
   production secrets, with your own Vercel command-line tool or as a private file to copy.
   It waits until your site uses the key.
+- `commish pass "Maya Chen"` makes a pass: a metal card with one person's name on it, that
+  gives them your product for a while, or for good. It draws the card in the terminal and
+  gives you a link to send. The first time, a person allows the computer in the browser,
+  for 30 days. `--list`, `--revoke` and `--sign-out` do the rest.
 
 ### Security
 
