@@ -22,6 +22,14 @@ const fields = [
   "webhook",
   "stripe",
 ];
+// The App Store ID in the address of an app's page, or null when it is another
+// address. People copy it with or without its scheme, and with what follows it.
+export const appStoreId = (v) =>
+  (text(v, 500) &&
+    /^(?:https:\/\/)?(?:apps|itunes)\.apple\.com(?:\/[a-z]{2})?\/app(?:\/[^/\s?#]+)?\/id0*([0-9]{1,20})\/?(?:[?#]\S*)?$/i.exec(
+      v,
+    )?.[1]) ||
+  null;
 const path = (v) =>
   text(v, 1024) &&
   !isAbsolute(v) &&
