@@ -292,6 +292,21 @@ export function editLayout({ code, path, program, parse, component }) {
   ]);
 }
 
+/** Puts a component that shows nothing into the page’s body, after what is there. */
+export function editBody({ code, path, program, parse, name, component }) {
+  if (uses(program, name)) return present;
+  const bodies = findAll(
+    program,
+    (node) => node.type === "JSXElement" && node.openingElement.name.name === "body",
+  );
+  if (mentions(program, name) || bodies.length !== 1) return unrecognized;
+  const style = styleOf(code, program);
+  return finish(code, path, parse, [
+    importEdit(code, program, style, name, importPath(path, component)),
+    appendChild(code, bodies[0].node, style, `<${name} />`),
+  ]);
+}
+
 function defaultFunction(program) {
   const exported = program.body.find((node) => node.type === "ExportDefaultDeclaration");
   let node = exported?.declaration;

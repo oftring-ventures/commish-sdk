@@ -17,6 +17,13 @@ export const sharedGuidance = {
   setup_denied: "The request was refused in the browser. Run this again to start over.",
   setup_expired: "The link wasn’t used within an hour. Run this again for a new one.",
   setup_file_conflict: "A file changed while this was running. Run this again to go on.",
+  unsafe_file_path:
+    "A file that holds a private key is a link to another place: .env.local, or one in .commish. Put a real file there, then run this again.",
+  unsafe_file_permissions:
+    "Other people on this computer can read a private file in .commish. Delete it, then run this again.",
+  live_key_found: ({ file }) =>
+    `${file.replace(/^y/, "Y")} has a Live key where this command’s own key belongs. Take it out there, then run this again.`,
+  workspace_closing: "This business is closing in Commish, so nothing can be connected to it.",
   setup_state_not_ignored:
     "Git doesn’t ignore .commish/. Add it to .gitignore, then run this again.",
   setup_state_tracked: "Git tracks .commish/, which holds private keys. Stop tracking it first.",

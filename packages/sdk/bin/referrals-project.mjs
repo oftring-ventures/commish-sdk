@@ -145,7 +145,7 @@ function partsOf(path, appRoot) {
     ? /^(.*\/)(?:page\.(?:[jt]sx?|mdx?)|route\.[jt]s)$/.exec(path.slice(appRoot.length))?.[1]
     : undefined;
   const pages = /^(?:src\/)?pages((?:\/[^/]+)*?)(?:\/index)?\.(?:[jt]sx?|mdx?)$/.exec(path)?.[1];
-  const address = app ?? (pages === undefined || /^\/(?:_|api(?:\/|$))/.test(pages) ? null : pages);
+  const address = app ?? (pages === undefined || pages.startsWith("/_") ? null : pages);
   if (address === null) return null;
   return address.split("/").filter((part) => part && !/^\(.*\)$|^@/.test(part));
 }
@@ -156,11 +156,13 @@ const isOptional = (part) => /^\[\[\.\.\./.test(part ?? "");
  */
 function filesInTheWay(project, own) {
   const taken = new Set(own.map((path) => partsOf(path, project.appRoot)?.join("/")));
+  const links = [...taken].some((address) => address?.startsWith("i/"));
   return project.paths.filter((path) => {
     const parts = own.includes(path) ? null : partsOf(path, project.appRoot);
     if (!parts?.length) return false;
     // Next.js allows one name for a parameter in one place, and “/i/[...all]” takes our links.
-    if (parts[0] === "i" && parts[1]?.startsWith("[") && parts[1] !== "[code]") return true;
+    if (links && parts[0] === "i" && parts[1]?.startsWith("[") && parts[1] !== "[code]")
+      return true;
     return (
       taken.has(parts.join("/")) ||
       (isOptional(parts.at(-1)) && taken.has(parts.slice(0, -1).join("/")))
@@ -211,7 +213,7 @@ function titleOf(program) {
   }
   return "";
 }
-function nameOf(given, layout, manifest) {
+export function nameOf(given, layout, manifest) {
   const tidy = (value) => value.replace(/\s+/g, " ").trim();
   if (given !== undefined) {
     const name = tidy(given);
@@ -219,7 +221,7 @@ function nameOf(given, layout, manifest) {
     return name;
   }
   // “Driftnote | Notes that last” is the name and a tagline.
-  const title = tidy(titleOf(layout).split(/\s+[|–—·-]\s+|:\s/)[0]);
+  const title = layout ? tidy(titleOf(layout).split(/\s+[|–—·-]\s+|:\s/)[0]) : "";
   if (title && title.length <= 60 && !/^create next app$|[\p{Cc}\p{Cs}]/iu.test(title))
     return title;
   const own = tidy(
@@ -244,7 +246,7 @@ const git = (root, args) =>
     },
   });
 /** The key goes in .env.local, so Git must already leave that file out. */
-function checkIgnored(root) {
+export function checkIgnored(root) {
   const inside = git(root, ["rev-parse", "--is-inside-work-tree"]);
   if (inside.status !== 0 || inside.stdout.trim() !== "true") return;
   const tracked = git(root, ["ls-files", "--cached", "--", ".env.local"]);
@@ -295,8 +297,7 @@ export function readProject(root, { name } = {}) {
       try {
         const code = readSetupFile(root, path, { profile: "configuration" });
         const program = parsed(join(root, path), code, () => parse(code, path));
-        if (program)
-          file = { path, code, program, ours: code.slice(0, 300).includes(referralMarker) };
+        if (program) file = { path, code, program, ours: ownFile.test(code.slice(0, 300)) };
       } catch {
         // Unreadable, too large or not text: treated as code we don't recognise.
       }
@@ -400,6 +401,8 @@ export function readProject(root, { name } = {}) {
   return project;
 }
 
+/** What either “commish add” wrote, which is never taken for the project's own code. */
+const ownFile = /Added by “commish add (?:referrals|passes)”/;
 const supabaseKeys = ["SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY"];
 /** The names of the settings that let a Supabase app look someone up, if it has them. */
 function supabaseAdmin(dependencies, environment) {
@@ -540,6 +543,35 @@ const placed = (project, name, files = project.running) =>
   );
 const anywhere = (project, name) => placed(project, name, project.containing) !== undefined;
 
+/** Stops where one of these is a link, or a file where a folder has to be. */
+export function checkPaths(root, paths) {
+  for (const path of paths) {
+    const found = obstacle(root, path);
+    if (found?.link) stop("linked_path", { path: found.link });
+    if (found?.file) stop("file_conflict", { files: [found.file] });
+  }
+}
+/** The files with whether each is there. Stops where one can't be written, or isn't ours. */
+export function checkedFiles(project, files, marker) {
+  const { root, paths } = project;
+  checkPaths(root, [".env.local", ".commish", ...files.map((file) => file.path)]);
+  const others = filesInTheWay(
+    project,
+    files.map(({ path }) => path),
+  );
+  const conflicts = files.filter(({ path }) => {
+    if (!paths.includes(path)) return existsSync(join(root, path));
+    try {
+      return !readSetupFile(root, path).slice(0, 300).includes(marker);
+    } catch {
+      return true;
+    }
+  });
+  if (others.length || conflicts.length)
+    stop("file_conflict", { files: [...others, ...conflicts.map(({ path }) => path)] });
+  return files.map((file) => ({ ...file, exists: paths.includes(file.path) }));
+}
+
 /**
  * The five things that get added, each with its files, edits to code that exists,
  * and what only the developer can do. Reading it again after a change answers what
@@ -547,33 +579,18 @@ const anywhere = (project, name) => placed(project, name, project.containing) !=
  * business chose, once that is known: some need a function of the developer's.
  */
 export function planReferrals(project, reward = null) {
-  const { app, auth, components, extension, lib, paths } = project;
+  const { app, auth, components, extension, lib } = project;
   project.joinRoute = `${app}/i/[code]/join/route.${extension}`;
   project.targets = { lib, component: `${components}/referral-join` };
   const step = (id, title, file) => ({ id, title, file, edits: [], missing: [] });
 
   const settings = settingsPage(project);
   const ownPage = !settings;
-  const files = referralFiles({ ...project, ownPage }, project.parse);
-  for (const path of [".env.local", ".commish", ...files.map((file) => file.path)]) {
-    const found = obstacle(project.root, path);
-    if (found?.link) stop("linked_path", { path: found.link });
-    if (found?.file) stop("file_conflict", { files: [found.file] });
-  }
-  const others = filesInTheWay(
+  const files = checkedFiles(
     project,
-    files.map(({ path }) => path),
+    referralFiles({ ...project, ownPage }, project.parse),
+    referralMarker,
   );
-  const conflicts = files.filter(({ path }) => {
-    if (!paths.includes(path)) return existsSync(join(project.root, path));
-    try {
-      return !readSetupFile(project.root, path).slice(0, 300).includes(referralMarker);
-    } catch {
-      return true;
-    }
-  });
-  if (others.length || conflicts.length)
-    stop("file_conflict", { files: [...others, ...conflicts.map(({ path }) => path)] });
 
   const keys = step("keys", "Test keys", ".env.local");
   const widget = step(
@@ -651,7 +668,7 @@ export function planReferrals(project, reward = null) {
   return {
     appName: project.appName,
     ownPage,
-    files: files.map((file) => ({ ...file, exists: paths.includes(file.path) })),
+    files,
     steps: [keys, widget, links, signups, payments],
   };
 }
@@ -709,12 +726,15 @@ function ourFile(project) {
       options: new Set(Object.values(written).map(({ option }) => option)),
       marked: new Set([...Object.keys(written), "signedInPerson"]),
     };
-  const { code, program } = file;
   const options = new Set(
-    callsTo(program, "createReferrals")
+    callsTo(file.program, "createReferrals")
       .flatMap(({ node }) => unwrap(node.arguments[0])?.properties ?? [])
       .map(({ key }) => key?.name ?? key?.value),
   );
+  return { options, marked: marksIn(file) };
+}
+/** The names at the top of a file that are still marked to fill in. */
+export function marksIn({ code, program }) {
   const marked = new Set();
   for (let at = code.indexOf(fillInMarker); at >= 0; at = code.indexOf(fillInMarker, at + 1)) {
     const holds = (node) => node && node.start <= at && at < node.end;
@@ -723,7 +743,7 @@ function ourFile(project) {
     const one = declared?.declarations?.find(holds) ?? declared;
     marked.add(one?.id?.name ?? "");
   }
-  return { options, marked };
+  return marked;
 }
 /** The one settings page the widget fits in, or null for a page of its own. */
 function settingsPage(project) {

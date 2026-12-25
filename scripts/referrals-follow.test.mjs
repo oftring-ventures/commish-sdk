@@ -240,10 +240,11 @@ test("the first referral is followed from the link to the reward", {
   for (const step of Object.values(last.steps)) assert.equal(step.status, "done");
 
   // Run again, the old reward only counts while everything still works.
-  const again = async () => {
+  // It ends once it is earned, so only the other answer waits this long.
+  const again = async (wait) => {
     const text = [];
     const code = await runAddCommand(
-      ["referrals", "--json", "--wait", "3", "--api-url", server.url, "--app-url", app.url],
+      ["referrals", "--json", "--wait", wait, "--api-url", server.url, "--app-url", app.url],
       {
         root: project.root,
         signals: new EventEmitter(),
@@ -254,9 +255,9 @@ test("the first referral is followed from the link to the reward", {
     );
     return [code, JSON.parse(text.join("")).status];
   };
-  assert.deepEqual(await again(), [0, "earned"]);
+  assert.deepEqual(await again("30"), [0, "earned"]);
   app.mode = "off";
-  assert.deepEqual(await again(), [2, "waiting"]);
+  assert.deepEqual(await again("3"), [2, "waiting"]);
 });
 
 /** A project whose five things all work, and what its app and Stripe say to Commish. */

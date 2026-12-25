@@ -96,12 +96,12 @@ export function referralsApp(t, { files = {}, dependencies = {} } = {}) {
 }
 
 /** Stands in for the package manager: records what it is asked, and adds a stub. */
-export function fakeInstaller(app, { code = 0 } = {}) {
+export function fakeInstaller(app, { code = 0, part = "referrals" } = {}) {
   const runs = [];
   const launch = (command, args) => {
     runs.push([command, ...args]);
     if (code === 0) {
-      app.write("node_modules/@commish/sdk/dist/referrals.js", "");
+      app.write(`node_modules/@commish/sdk/dist/${part}.js`, "");
       const own = JSON.parse(app.read("package.json"));
       own.dependencies["@commish/sdk"] = "0.0.0";
       app.write("package.json", `${JSON.stringify(own, null, 2)}\n`);
