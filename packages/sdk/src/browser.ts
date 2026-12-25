@@ -98,6 +98,8 @@ function soon(visit: Promise<boolean>): Promise<boolean> {
  * browser remembers. So does the same code within the hour.
  */
 function isSameVisit(code: string, last: Visit, url: URL): boolean {
+  // Another tab kept a newer visit since this page was opened.
+  if (last.at >= globalThis.performance?.timeOrigin) return true;
   const opened = globalThis.performance?.getEntriesByType?.("navigation")[0] as
     | PerformanceNavigationTiming
     | undefined;

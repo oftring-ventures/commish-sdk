@@ -252,6 +252,27 @@ test("an outage is tried again, as the same visit", async () => {
   assert.equal(new Set(requests.map(({ headers }) => headers.get("x-commish-capture-id"))).size, 1);
 });
 
+test("trying again after an outage doesn't undo a newer link in another tab", async () => {
+  const capture = await open("https://brand.example/?aff=1042");
+  globalThis.performance.timeOrigin = Date.now() - 60_000;
+  reply = () => Response.json({}, { status: 503 });
+  assert.equal(await capture(), false);
+  reply = () => Response.json({ data: { captured: true } });
+  const kept = (at) =>
+    storage.set(
+      "commish_old_code",
+      JSON.stringify({ applicationId: options.applicationId, code: null, at }),
+    );
+  kept(Date.now() - 1_000);
+  assert.equal(await capture(), false);
+  assert.equal(requests.length, 1);
+  // One kept before this page was opened is the older one.
+  const later = await open("https://brand.example/?aff=1042");
+  globalThis.performance.timeOrigin = Date.now() - 500;
+  assert.equal(await later(), true);
+  assert.equal(requests.length, 2);
+});
+
 test("old codes count in Live, on a secure website, when they are codes", async () => {
   assert.equal(
     await (await open("https://brand.example/?aff=1042"))({
