@@ -1,7 +1,7 @@
 // Stands in for Vercel's command-line tool, and never talks to a network. It knows the
 // few commands this SDK uses, as Vercel's documentation and the tool's own help describe
 // them, and refuses everything else. Its account is a JSON file: VERCEL_STAND_IN.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 const file = process.env.VERCEL_STAND_IN;
 const account = JSON.parse(readFileSync(file, "utf8"));
@@ -64,7 +64,9 @@ if (command === "env" && rest[0] === "add") {
     flags.includes("--sensitive") && !account.ignoresSensitive ? "sensitive" : "encrypted";
   if (known) Object.assign(known, { value: input, type });
   else project.envs.push({ key: rest[1], value: input, type, target: [target] });
-  writeFileSync(file, JSON.stringify(account));
+  // In one step: another command at the same moment reads the old account or the new one.
+  writeFileSync(`${file}.${process.pid}`, JSON.stringify(account));
+  renameSync(`${file}.${process.pid}`, file);
   end(0, "Added\n");
 }
 end(1, `Unknown command: ${args.join(" ")}\n`);
