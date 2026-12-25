@@ -10,8 +10,9 @@ export function openSetupBrowser(url, { platform = process.platform, launch = sp
     return Promise.resolve(false);
   }
   const pairing =
-    /^\/cli\/(?:authorize\/[a-f0-9]{64}|referrals\/rsr_[a-f0-9]{32})$/.test(parsed.pathname) &&
-    !parsed.search;
+    /^\/(?:cli\/(?:authorize\/[a-f0-9]{64}|referrals\/rsr_[a-f0-9]{32})|passes\/[2-9a-z]{12})$/.test(
+      parsed.pathname,
+    ) && !parsed.search;
   const stripe =
     (/^\/dashboard\/workspace\/wrk_[A-Za-z0-9_-]{12,}\/settings$/.test(parsed.pathname) ||
       /^\/cli\/setup\/workspace\/wrk_[A-Za-z0-9_-]{12,}\/stripe$/.test(parsed.pathname)) &&

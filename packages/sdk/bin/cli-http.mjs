@@ -94,6 +94,12 @@ const safeCodes = new Set([
   "invalid_referral_key",
   "test_only",
   "workspace_suspended",
+  "signed_out",
+  "request_conflict",
+  "request_decided",
+  "pass_not_found",
+  "workspace_closing",
+  "invalid_pass_key",
 ]);
 export async function requestJson(url, init, fetcher = fetch) {
   let response;
