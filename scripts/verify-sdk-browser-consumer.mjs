@@ -34,6 +34,7 @@ async function browserProbe() {
     "@commish/sdk",
     "@commish/sdk/webhooks",
     "@commish/sdk/referrals",
+    "@commish/sdk/passes",
     "@commish/sdk/dist/browser.js",
   ])
     await assert.rejects(import(name), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });

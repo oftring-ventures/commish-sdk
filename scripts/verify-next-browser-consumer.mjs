@@ -49,6 +49,7 @@ async function probe() {
     "@commish/sdk",
     "@commish/sdk/webhooks",
     "@commish/sdk/referrals",
+    "@commish/sdk/passes",
     "@commish/next",
     "@commish/next/dist/browser.js",
   ])

@@ -29,6 +29,8 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   gives them your product for a while, or for good. It draws the card in the terminal and
   gives you a link to send. The first time, a person allows the computer in the browser,
   for 30 days. `--list`, `--revoke` and `--sign-out` do the rest.
+- `@commish/sdk/passes`, for an app that lets people in without a code:
+  `passes.redeem(ticket, customerId)` answers with what the pass gives and until when, or null.
 
 ### Security
 

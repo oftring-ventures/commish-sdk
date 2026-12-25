@@ -42,6 +42,11 @@
       "browser": null,
       "default": "./dist/referrals.js"
     },
+    "./passes": {
+      "types": "./dist/passes.d.ts",
+      "browser": null,
+      "default": "./dist/passes.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

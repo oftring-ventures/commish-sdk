@@ -163,6 +163,8 @@ test("the committed pair is admitted and archive targets follow the exports", ()
     "./dist/browser.js",
     "./dist/index.d.ts",
     "./dist/index.js",
+    "./dist/passes.d.ts",
+    "./dist/passes.js",
     "./dist/referrals.d.ts",
     "./dist/referrals.js",
     "./dist/webhooks.d.ts",

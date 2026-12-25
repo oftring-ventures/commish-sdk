@@ -16,6 +16,7 @@ const entries = {
     "./browser": "browser",
     "./webhooks": "webhooks",
     "./referrals": "referrals",
+    "./passes": "passes",
   },
   next: {
     ".": "index",
