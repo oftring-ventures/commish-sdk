@@ -32,10 +32,11 @@ export function lines(text, columns) {
       continue;
     }
     if (line) done.push(line);
-    while (width(word) > columns) {
+    while (word && width(word) > columns) {
       let part = "";
       for (const letter of graphemes(word)) {
-        if (width(part + letter) > columns) break;
+        // One at least, however narrow the window is.
+        if (part && width(part + letter) > columns) break;
         part += letter;
       }
       done.push(part);

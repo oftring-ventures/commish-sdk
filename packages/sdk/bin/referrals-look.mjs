@@ -18,6 +18,8 @@ export function lookFor(stream, env = process.env) {
   const paint = (code, text) => (colour ? `\u001b[${code}m${text}\u001b[0m` : text);
   return {
     terminal,
+    /** How many bits of color it has: 24 and 8 can show a picture, 0 none at all. */
+    depth: colour ? (full ? 24 : (stream.getColorDepth?.(env) ?? 4)) : 0,
     width: Math.max(40, Math.min(stream?.columns || 80, 100)),
     tone: (name, text) => paint(full ? `38;2;${tones[name][1]}` : tones[name][0], text),
     bold: (text) => paint("1", text),
