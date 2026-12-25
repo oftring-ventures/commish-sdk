@@ -127,9 +127,98 @@ test("a Commish link wins over an old code, and is not undone by it", async () =
   assert.equal(requests.length, 3);
 });
 
-test("a Commish link alone leaves nothing new in the browser", async () => {
+test("a Commish link is not undone by an old code nobody earned from before", async () => {
+  reply = () => Response.json({ data: { captured: false } });
+  assert.equal(await (await open("https://brand.example/?aff=1042"))(), false);
+  reply = () => Response.json({ data: { captured: true } });
   assert.equal(await (await open("https://brand.example/?commish_ref=token.signature"))(), true);
+  for (const how of [{ type: "reload" }, { referrer: "https://brand.example/" }])
+    assert.equal(await (await open("https://brand.example/?aff=1042", how))(), false);
+  assert.equal(requests.length, 2);
+  // In Test nothing is kept: old codes are not read there.
+  storage.clear();
+  await (await open("https://brand.example/?commish_ref=test.signature"))({
+    publishableKey: "cm_test_pk_123456789012",
+  });
   assert.equal(storage.size, 0);
+});
+
+test("a page that was no new visit stays that way while it is open", async () => {
+  await (await open("https://brand.example/?aff=1042"))();
+  const capture = await open("https://brand.example/?aff=1042");
+  assert.equal(await capture(), true);
+  // Meanwhile, in another tab: a Commish link. Then the first tab is used again.
+  storage.set(
+    "commish_old_code",
+    JSON.stringify({ applicationId: options.applicationId, code: null, at: Date.now() }),
+  );
+  assert.equal(await capture(), true);
+  // Or an hour goes by.
+  storage.set(
+    "commish_old_code",
+    JSON.stringify({ applicationId: options.applicationId, code: "1042", at: 0 }),
+  );
+  assert.equal(await capture(), true);
+  assert.deepEqual(bodies(), [visit("1042")]);
+});
+
+test("a Commish link wins over the old code beside it while its answer is on the way", async () => {
+  let answer;
+  reply = () => new Promise((resolve) => (answer = resolve));
+  const capture = await open("https://brand.example/?aff=1042&commish_ref=token.signature");
+  window.localStorage.getItem = window.localStorage.setItem = () => {
+    throw new Error("off");
+  };
+  const first = capture();
+  window.location.href = "https://brand.example/pricing?aff=1042";
+  const second = capture();
+  answer(Response.json({ data: { captured: true } }));
+  assert.deepEqual(await Promise.all([first, second, capture()]), [true, true, true]);
+  assert.equal(requests.length, 1);
+});
+
+test("a visit that ran out is no longer remembered", async () => {
+  for (const address of ["?aff=1042", "?commish_ref=token.signature"]) {
+    storage.clear();
+    requests = [];
+    reply = () =>
+      Response.json({
+        data: { captured: true, expiresAt: new Date(Date.now() - 1).toISOString() },
+      });
+    await (await open(`https://brand.example/${address}`))();
+    await (await open("https://brand.example/?aff=1042", { type: "reload" }))();
+    assert.equal(requests.length, 2);
+  }
+});
+
+test("a route of the business's own may answer in its own way", async () => {
+  for (const answer of [
+    () => new Response(null, { status: 204 }),
+    () => new Response("ok"),
+    () => Response.json({ ok: true }),
+    () => Response.json({ data: { token: "atr_123456789012" } }),
+  ]) {
+    storage.clear();
+    requests = [];
+    reply = answer;
+    const capture = await open("https://brand.example/?aff=1042");
+    assert.deepEqual([await capture(), await capture()], [true, true]);
+    assert.equal(await (await open("https://brand.example/?aff=1042", { type: "reload" }))(), true);
+    assert.equal(requests.length, 1);
+  }
+});
+
+test("a slow answer doesn't hold up a buyer, and still counts", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let answer;
+  reply = () => new Promise((resolve) => (answer = resolve));
+  const capture = await open("https://brand.example/?aff=1042");
+  const waiting = capture();
+  t.mock.timers.tick(2_500);
+  assert.equal(await waiting, false);
+  answer(Response.json({ data: { captured: true } }));
+  assert.equal(await capture(), true);
+  assert.equal(requests.length, 1);
 });
 
 test("a code nobody earns from is asked once a page and remembered nowhere", async () => {

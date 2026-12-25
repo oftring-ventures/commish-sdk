@@ -8,6 +8,8 @@ const captureRequests = new Map<string, Promise<boolean>>();
 const CAPTURE_ID_STORAGE_KEY = "commish_capture_id";
 const OLD_CODE_STORAGE_KEY = "commish_old_code";
 const HOUR = 3_600_000;
+/** The longest an old link's code keeps a caller waiting, as with a click on Buy. */
+const WAIT = 2_500;
 const oldCodeCaptureIds = new Map<string, string>();
 let fallbackCaptureId: string | undefined;
 
@@ -39,11 +41,15 @@ function oldCodeIn(url: URL): string | null {
   return /^[a-z0-9_.~-]{1,64}$/.test(code) ? code : null;
 }
 
-/** The newest visit this browser kept here, and the old code in its address, if any. */
-function lastVisit(applicationId: string): { code: string | null; at: number } | null {
+type Visit = { code: string | null; at: number };
+
+/** The newest visit this browser kept here that still counts, and the old code it had, if any. */
+function lastVisit(applicationId: string): Visit | null {
   try {
     const value = JSON.parse(window.localStorage.getItem(OLD_CODE_STORAGE_KEY) ?? "null");
-    return value?.applicationId === applicationId && typeof value.at === "number"
+    return value?.applicationId === applicationId &&
+      typeof value.at === "number" &&
+      !(Date.parse(value.expiresAt) <= Date.now())
       ? { code: typeof value.code === "string" ? value.code : null, at: value.at }
       : null;
   } catch {
@@ -51,15 +57,38 @@ function lastVisit(applicationId: string): { code: string | null; at: number } |
   }
 }
 
-function rememberVisit(applicationId: string, code: string | null): void {
+function rememberVisit(applicationId: string, code: string | null, expiresAt: unknown): void {
   try {
     window.localStorage.setItem(
       OLD_CODE_STORAGE_KEY,
-      JSON.stringify({ applicationId, code, at: Date.now() }),
+      JSON.stringify({ applicationId, code, at: Date.now(), expiresAt }),
     );
   } catch {
     // Storage is off: the next page with the code is another visit.
   }
+}
+
+/** What the business's route answered. A route of its own may answer with nothing to read. */
+async function answerIn(
+  response: Response,
+): Promise<{ captured?: unknown; expiresAt?: unknown } | undefined> {
+  try {
+    return ((await response.json()) as { data?: { captured?: unknown; expiresAt?: unknown } })
+      ?.data;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The answer, or `false` when it takes too long. The request goes on, and may still count. */
+function soon(visit: Promise<boolean>): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, WAIT, false);
+    void visit.then((kept) => {
+      clearTimeout(timer);
+      resolve(kept);
+    });
+  });
 }
 
 /**
@@ -68,7 +97,7 @@ function rememberVisit(applicationId: string, code: string | null): void {
  * website bring it again, though nobody clicked a partner's link: they keep whoever the
  * browser remembers. So does the same code within the hour.
  */
-function isSameVisit(code: string, last: { code: string | null; at: number }, url: URL): boolean {
+function isSameVisit(code: string, last: Visit, url: URL): boolean {
   const opened = globalThis.performance?.getEntriesByType?.("navigation")[0] as
     | PerformanceNavigationTiming
     | undefined;
@@ -110,9 +139,9 @@ async function captureOldCode(
     });
     if (response.status === 429 || response.status > 499) return null;
     if (!response.ok) return false;
-    const answer = (await response.json()) as { data?: { captured?: unknown } } | null;
-    if (answer?.data?.captured !== true) return false;
-    rememberVisit(options.applicationId, code);
+    const answer = await answerIn(response);
+    if (answer?.captured === false) return false;
+    rememberVisit(options.applicationId, code, answer?.expiresAt);
     return true;
   } catch {
     return null;
@@ -132,10 +161,8 @@ export function captureReferral(options: CommishBrowserOptions): Promise<boolean
     return Promise.resolve(false);
   const url = new URL(window.location.href);
   const token = url.searchParams.get("commish_ref");
-  const code =
-    options.publishableKey.startsWith("cm_live_") && url.protocol === "https:"
-      ? oldCodeIn(url)
-      : null;
+  const live = options.publishableKey.startsWith("cm_live_") && url.protocol === "https:";
+  const code = live ? oldCodeIn(url) : null;
   if (!token && !code) return Promise.resolve(false);
   const capturePath = options.capturePath ?? "/api/commish/attribution";
   let target: URL;
@@ -146,21 +173,30 @@ export function captureReferral(options: CommishBrowserOptions): Promise<boolean
   } catch {
     return Promise.resolve(false);
   }
-  const requestKey = `${target.href}\u0000${options.publishableKey}\u0000${options.applicationId}\u0000${token ?? `aff=${code}`}`;
-  const existing = captureRequests.get(requestKey);
-  if (existing) return existing;
+  const keyOf = (link: string) =>
+    `${target.href}\u0000${options.publishableKey}\u0000${options.applicationId}\u0000${link}`;
+  const codeKey = keyOf(`aff=${code}`);
   if (!token) {
     if (!code) return Promise.resolve(false);
-    const last = lastVisit(options.applicationId);
-    if (last && isSameVisit(code, last, url)) return Promise.resolve(last.code === code);
-    const visit = captureOldCode(target, options, code, requestKey).then((kept) => {
-      // An answer holds for as long as the page is open.
-      if (kept === null) captureRequests.delete(requestKey);
-      return kept === true;
-    });
-    captureRequests.set(requestKey, visit);
-    return visit;
+    // An answer holds for as long as the page is open, also that this is no new visit: a
+    // partner's link clicked meanwhile in another tab is not undone from here.
+    let visit = captureRequests.get(codeKey);
+    if (!visit) {
+      const last = lastVisit(options.applicationId);
+      visit =
+        last && isSameVisit(code, last, url)
+          ? Promise.resolve(last.code === code)
+          : captureOldCode(target, options, code, codeKey).then((kept) => {
+              if (kept === null) captureRequests.delete(codeKey);
+              return kept === true;
+            });
+      captureRequests.set(codeKey, visit);
+    }
+    return soon(visit);
   }
+  const requestKey = keyOf(token);
+  const existing = captureRequests.get(requestKey);
+  if (existing) return existing;
   const captureId = getCaptureId();
   const capture = fetch(target.href, {
     method: "POST",
@@ -173,19 +209,24 @@ export function captureReferral(options: CommishBrowserOptions): Promise<boolean
     },
     body: JSON.stringify({ token, applicationId: options.applicationId }),
   })
-    .then((response) => {
+    .then(async (response) => {
       if (!response.ok) return false;
       const currentUrl = new URL(window.location.href);
       if (currentUrl.searchParams.get("commish_ref") === token) {
         currentUrl.searchParams.delete("commish_ref");
         window.history.replaceState(window.history.state, "", currentUrl);
       }
-      // A new link won over the old one beside it, or over the one that came before.
-      if (code || lastVisit(options.applicationId)) rememberVisit(options.applicationId, code);
+      // This visit is the newest: an old code still in an address must not undo it.
+      if (live) rememberVisit(options.applicationId, code, (await answerIn(response))?.expiresAt);
       return true;
     })
     .catch(() => false);
   captureRequests.set(requestKey, capture);
-  void capture.finally(() => captureRequests.delete(requestKey));
+  // The new link wins over the old one beside it, also while its answer is on the way.
+  if (code) captureRequests.set(codeKey, capture);
+  void capture.then((kept) => {
+    captureRequests.delete(requestKey);
+    if (!kept && captureRequests.get(codeKey) === capture) captureRequests.delete(codeKey);
+  });
   return capture;
 }

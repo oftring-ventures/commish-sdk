@@ -113,12 +113,16 @@ to set up.
   can be paid. In Test nothing is sent.
 - `aff` stays in the address, because the other tool may still read it. A reload, Back and
   a link within your website are no new visit, and neither is the same link again within
-  the hour. The browser keeps the code and the time in `localStorage` for that.
+  the hour. To know that, the browser keeps the time of the newest visit, when it runs out
+  and its old code in `localStorage` (`commish_old_code`, with a Live key only).
 - A code no partner earns from changes nothing: the route answers `captured: false`.
+- `captureReferral` waits at most 2.5 seconds for an old link's code, so a slow answer
+  doesn't hold up a buyer.
 - A route of your own that calls `POST /v1/attributions/capture` gets
   `{ code, origin, applicationId }` in place of `{ token, applicationId }`. Pass it on as
-  it came. A `404` with the code `not_found` means that no partner
-  earns from it.
+  it came. A `404` with the code `not_found` means that no partner earns from it: answer
+  `{ "data": { "captured": false } }`. Any other `2xx` answer means that the visit was
+  kept. Add `data.expiresAt` as Commish gave it, so the browser forgets the visit with it.
 
 ## Agent-driven installation and Checkout
 
