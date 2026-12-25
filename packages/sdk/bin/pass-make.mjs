@@ -494,7 +494,9 @@ export async function makePass(options, tools) {
         (list) =>
           list.months === pass.months && list.gives.toLowerCase() === pass.gives.toLowerCase(),
       )?.left ?? 0;
-    let codesNeeded = pass.entry === "code" && !left && !pass.codes.length;
+    // One that was asked for before can be made already, with the last code: Commish knows.
+    const goesOn = pass.requestId === kept?.requestId;
+    let codesNeeded = pass.entry === "code" && !left && !pass.codes.length && !goesOn;
     let used = false;
     for (;;) {
       if (codesNeeded) {

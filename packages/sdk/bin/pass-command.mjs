@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { addAbortSignal } from "node:stream";
 import { argumentsFor, CliError, fail } from "./cli-http.mjs";
 import { metals } from "./pass-client.mjs";
 import {
@@ -232,13 +233,12 @@ async function revokePass(options, tools) {
     if (!address) fail("invalid_pass_link");
     // The address says which one it is, and only the business's own list knows its ID.
     let before;
-    for (let page = 0; page < 40 && !id; page += 1) {
+    while (!id) {
       const { passes, more } = await client().list(before);
-      id = passes.find((pass) => pass.address === address)?.id ?? null;
-      if (!more) break;
-      before = passes.at(-1).createdAt;
+      id = passes.find((pass) => pass.address === address)?.id;
+      if (!id && !(more && passes.length)) fail("pass_not_found");
+      before = passes.at(-1)?.createdAt;
     }
-    if (!id) fail("pass_not_found");
   }
   const answer = await client().revoke(id);
   const name = firstName(answer.pass.person ?? "") || "Someone";
@@ -262,7 +262,7 @@ async function makeOne(options, tools) {
   if (!options.piped) return makePass(options, tools);
   let text = "";
   if (!tools.stdin.isTTY)
-    for await (const chunk of tools.stdin) {
+    for await (const chunk of addAbortSignal(tools.signal, tools.stdin)) {
       text += chunk;
       // More than a thousand of the longest.
       if (text.length > 250_000) break;

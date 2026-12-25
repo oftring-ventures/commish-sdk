@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import test from "node:test";
 import { copyText, passHelp, runPassCommand } from "../packages/sdk/bin/pass-command.mjs";
 import { startPassesServer } from "./fixtures/passes-server.mjs";
@@ -486,6 +486,17 @@ test("codes can be piped in, and nothing in an option can steer the terminal", a
   assert.match(heart.guidance, /up to 140 characters/);
 });
 
+test("a command that waits for piped codes can be stopped", async (t) => {
+  const { run } = await start(t);
+  const signals = new EventEmitter();
+  const stdin = Object.assign(new PassThrough(), { isTTY: false });
+  stdin.write("P-1\n");
+  const args = ["Maya Chen", "--gives", "Pro", "--code", "-", "--json"];
+  const stopped = run(args, { stdin, signals });
+  setTimeout(() => signals.emit("SIGTERM"), 20);
+  assert.equal((await stopped).exit, 130);
+});
+
 test("a note that changed after the pass was made is said to be too late", async (t) => {
   const { server, run } = await regular(t);
   server.fail("/api/cli/passes", "lost");
@@ -564,6 +575,18 @@ test("a lost answer never makes the pass twice", async (t) => {
   // The one after is another one, for the same person too.
   assert.equal((await run(["Sam Rivera", "--json"])).status, "made");
   assert.equal(server.state.passes.length, 3);
+});
+
+test("a lost answer that took the last code still gives the pass", async (t) => {
+  const { server, run } = await regular(t);
+  server.state.codes.length = 1;
+  server.fail("/api/cli/passes", "lost");
+  assert.equal((await run(["Sam Rivera", "--note", "Hi", "--json"])).status, "error");
+  assert.equal(server.state.codes.length, 0);
+  const again = await run(["Sam Rivera", "--note", "Hi", "--json"]);
+  assert.equal(again.status, "made");
+  assert.equal(again.pass.id, server.state.passes[1].id);
+  assert.equal(server.state.passes.length, 2);
 });
 
 test("a web address is taken out where it was typed", async (t) => {
@@ -656,6 +679,17 @@ test("fifty at a time, with a way to the older ones", async (t) => {
   );
   // Its ID isn’t known, and it is on the second page.
   assert.equal((await run(["--revoke", pass.address, "--json"])).pass.id, pass.id);
+  // However many there are.
+  for (let n = 60; n < 2_100; n += 1)
+    server.state.passes.push({
+      ...pass,
+      id: `pas_${String(n).padStart(32, "0")}`,
+      address: `driftnote-${n}`,
+      createdAt: new Date(Date.parse(pass.createdAt) + n * 1000).toISOString(),
+    });
+  assert.equal((await run(["--revoke", "driftnote-1", "--json"])).status, "revoked");
+  const none = await run(["--revoke", "driftnote-none", "--json"]);
+  assert.equal(none.code, "pass_not_found");
 });
 
 test("options that don’t go together are refused before anything is asked", async (t) => {
