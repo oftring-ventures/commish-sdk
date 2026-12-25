@@ -136,8 +136,8 @@ function editor(value) {
     letters.splice(at, 0, ...clean);
     at += clean.length;
     // Two that belong together, such as a letter and its accent, become one.
+    at = graphemes(letters.slice(0, at).join("")).length;
     letters = graphemes(letters.join(""));
-    at = Math.min(at, letters.length);
   };
   const wordStart = () => {
     let to = at;
@@ -215,7 +215,16 @@ function heading(look, title, hint, room) {
     ...(hint ? lines(hint, room).map((line) => look.dim(line)) : []),
   ];
 }
-const foot = (look, parts) => look.dim(parts.filter(Boolean).join("  ·  "));
+/** What the keys do, on as many lines as that needs: the screen counts them. */
+function foot(look, parts, room) {
+  const rows = [];
+  for (const part of parts.filter(Boolean)) {
+    const longer = `${rows.at(-1)}  ·  ${part}`;
+    if (rows.length && width(longer) <= room) rows[rows.length - 1] = longer;
+    else rows.push(...lines(part, room));
+  }
+  return rows.map(look.dim);
+}
 
 /**
  * Asks one question below `above()`, which is drawn again with every key. Answers with
@@ -238,7 +247,7 @@ export async function askText({ screen, keyboard, look }, question) {
         "",
         ...(wrong
           ? lines(wrong, room).map((line) => look.tone("coral", line))
-          : [foot(look, ["Enter to go on", back && "Esc to go back", counted])]),
+          : foot(look, ["Enter to go on", back && "Esc to go back", counted], room)),
       ],
       cursor: { row: top.length + cursor.row, column: 2 + cursor.column },
     };
@@ -286,7 +295,7 @@ export async function askPick({ screen, keyboard, look }, question) {
         ...heading(look, title, "", room),
         ...(across ? [`  ${shown.join("   ")}`] : shown.map((line) => `  ${line}`)),
         "",
-        foot(look, ["Arrow keys to choose", "Enter to go on", back && "Esc to go back"]),
+        ...foot(look, ["Arrow keys to choose", "Enter to go on", back && "Esc to go back"], room),
       ],
     };
   };
