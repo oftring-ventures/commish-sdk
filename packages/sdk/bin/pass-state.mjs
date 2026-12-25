@@ -108,7 +108,7 @@ export function openPassState(file, server) {
       const state = saved?.state ?? { ...empty, version: 1, server, key: newKey() };
       const recent = state.unfinished.filter(({ at }) => Date.now() - Date.parse(at) < day);
       try {
-        write({ ...state, ...to({ ...state, unfinished: recent }, !saved) });
+        write({ ...state, ...to({ ...state, unfinished: recent }) });
         return;
       } catch (error) {
         // Changed by another command, or removed because someone signed out there.
@@ -168,15 +168,15 @@ export function openPassState(file, server) {
       const asked = JSON.parse(request?.asked ?? "null");
       // Commish answers with what was asked for where they chose nothing.
       const entry = settled?.entry === asked?.entry ? null : settled?.entry;
-      change((now, isNew) => {
-        // Someone signed out just now, which ended this key.
-        if (isNew) return {};
+      change((now) => {
+        // Someone signed out just now, which ended this key. A newer sign-in stays.
+        if (now.key !== key) return {};
         const unfinished = now.unfinished.map((pass) =>
           pass.requestId === request?.requestId
             ? { ...pass, settled: { ...settled, entry } }
             : pass,
         );
-        return { key, request: null, signedIn: true, unfinished };
+        return { request: null, signedIn: true, unfinished };
       });
     },
     start: (pass) =>
