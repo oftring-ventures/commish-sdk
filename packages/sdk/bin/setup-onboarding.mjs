@@ -22,16 +22,19 @@ export const setupOnboardingScopes = [
   "destinations.write",
   "credentials.read",
 ];
+// An app's key and the value RevenueCat sends are made with this access too, so
+// a product that sells in an app asks for one scope more, and only it does.
+export const setupAppOnboardingScopes = [...setupOnboardingScopes, "credentials.write"];
 
 // Setup asks for onboarding access in the same approval. The bearer stays in
 // memory until that approval binds it to a workspace; only its hash is sent.
-export function proposeSetupOnboarding({ random = randomBytes } = {}) {
+export function proposeSetupOnboarding({ random = randomBytes, app = false } = {}) {
   const token = `cm_mgmt_test_${random(32).toString("base64url")}`;
   return {
     token,
     request: {
       challengeHash: tokenHash(token),
-      scopes: [...setupOnboardingScopes],
+      scopes: [...(app ? setupAppOnboardingScopes : setupOnboardingScopes)],
       expiresIn: limits.maximumSeconds,
     },
   };

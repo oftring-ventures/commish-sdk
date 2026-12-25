@@ -12,6 +12,11 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   credit the partner who holds it.
 - `commish manage partner_imports.create`, `get`, `choose`, `send`, `list`, `remind` and
   `discard` bring a business's affiliates over from Lemon Squeezy and invite them, in Live.
+- `commish setup` sets up an iPhone app that sells through RevenueCat, in Test: give
+  `app.address` instead of `destination` and `stripe`. It puts the app on record, makes
+  its app key and the value for RevenueCat's webhook, and waits until RevenueCat reaches
+  Commish. The app itself uses
+  [CommishKit](https://github.com/oftring-ventures/commish-swift), without server code.
 - Six operations in `commish manage`: `applications.set_checkout`, `applications.set_app`,
   `app_keys.create`, `revenuecat.get`, `revenuecat.set_value` and `programs.mark_tested`,
   which records a test that passed, for a website too.

@@ -19,8 +19,18 @@ import {
   setRevenueCatValue,
   setupApp,
 } from "../packages/sdk/bin/setup-app.mjs";
-import { appStoreId } from "../packages/sdk/bin/setup-config.mjs";
-import { openSetupProgress } from "../packages/sdk/bin/setup-progress.mjs";
+import { parseSetupArguments } from "../packages/sdk/bin/setup-arguments.mjs";
+import { runSetupCommand } from "../packages/sdk/bin/setup-command.mjs";
+import { appStoreId, parseSetupConfig } from "../packages/sdk/bin/setup-config.mjs";
+import {
+  proposeSetupOnboarding,
+  setupAppOnboardingScopes,
+  setupOnboardingScopes,
+} from "../packages/sdk/bin/setup-onboarding.mjs";
+import { planSetup } from "../packages/sdk/bin/setup-plan.mjs";
+import { openSetupProgress, setupFingerprint } from "../packages/sdk/bin/setup-progress.mjs";
+import { provisionSetup } from "../packages/sdk/bin/setup-provisioning.mjs";
+import { runSetup } from "../packages/sdk/bin/setup-workflow.mjs";
 
 const workspaceId = "wrk_123456789012",
   applicationId = "app_123456789012",
@@ -28,24 +38,22 @@ const workspaceId = "wrk_123456789012",
   address = "https://apps.apple.com/us/app/fernway/id6446901234",
   appKey = `cm_app_${"k".repeat(43)}`,
   webhookUrl = "https://app.commish.sh/api/webhooks/revenuecat/rcc_123456789012";
-const config = { mode: "test", app: { address } };
+const input = {
+  version: 1,
+  application: { name: "Fernway" },
+  app: { address },
+  program: { name: "Fernway", slug: "fernway", category: "Education" },
+  terms: {
+    commission: { type: "percentage", basisPoints: 2000 },
+    recurrence: { kind: "fixed_months", months: 12 },
+    perSaleCap: null,
+    disclosureText: "I earn a commission.",
+  },
+  participantConsent: "commish_hosted",
+};
+const config = parseSetupConfig(input).config;
 // The real journal, so a step it doesn't know fails here too.
-const journal = (root) =>
-  openSetupProgress(root, {
-    version: 1,
-    application: { name: "Fernway" },
-    destination: { origin: "https://fernway.example", proofFile: "public/proof.txt" },
-    program: { name: "Fernway", slug: "fernway", category: "SaaS", eligibleStripeProductIds: [] },
-    terms: {
-      commission: { type: "percentage", basisPoints: 1500 },
-      recurrence: { kind: "first_payment" },
-      perSaleCap: null,
-      disclosureText: "I earn a commission.",
-    },
-    participantConsent: "commish_hosted",
-    webhook: null,
-    stripe: "later",
-  });
+const journal = (root) => openSetupProgress(root, input);
 const directory = (t) => {
   const root = mkdtempSync(join(tmpdir(), "commish-app-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -121,6 +129,35 @@ function server({ value = null, listing = null, answer = (_, next) => next() } =
 const held = (root, number) =>
   readFileSync(join(root, `.commish/revenuecat/${workspaceId}-${number}.txt`), "utf8");
 
+test("an app stands in for the website and Stripe, in Test alone", () => {
+  assert.equal(config.mode, "test");
+  assert.deepEqual(config.app, { address });
+  assert.deepEqual(config.program.eligibleStripeProductIds, []);
+  assert.equal(config.webhook, null);
+  for (const absent of ["destination", "stripe"]) assert(!Object.hasOwn(config, absent));
+  for (const [change, field] of [
+    [{ mode: "live" }, "mode"],
+    [{ stripe: "later" }, "stripe"],
+    [{ destination: { origin: "https://fernway.app", proofFile: "a.txt" } }, "destination"],
+    [{ app: { address, bundleId: "x" } }, "app"],
+    [{ app: { address: "https://play.google.com/store/apps/details?id=x" } }, "app.address"],
+    [
+      { program: { ...input.program, eligibleStripeProductIds: ["prod_x"] } },
+      "program.eligibleStripeProductIds",
+    ],
+  ])
+    assert.deepEqual(parseSetupConfig({ ...input, ...change }), {
+      kind: "invalid_config",
+      fields: [field],
+      inApp: true,
+    });
+  assert.deepEqual(parseSetupConfig({ ...input, app: {} }), {
+    kind: "input_required",
+    fields: ["app.address"],
+    inApp: true,
+  });
+});
+
 test("the App Store ID is read from the ways people copy an address, and from no other", () => {
   for (const good of [
     address,
@@ -140,6 +177,68 @@ test("the App Store ID is read from the ways people copy an address, and from no
     null,
   ])
     assert.equal(appStoreId(bad), null, String(bad));
+});
+
+test("a corrected address goes on with the same setup, and other choices don't", () => {
+  const fingerprint = (value) => setupFingerprint(value).fingerprint;
+  const other = { ...input, app: { address: "https://apps.apple.com/app/id1" } };
+  assert.equal(fingerprint(input), fingerprint(other));
+  assert.notEqual(fingerprint(input), fingerprint({ ...input, application: { name: "Fern" } }));
+});
+
+test("the flags reach the configuration, and those that can't apply are named", (t) => {
+  const root = directory(t),
+    { app: _, ...rest } = input;
+  writeFileSync(join(root, "commish.setup.json"), JSON.stringify(rest));
+  const parsed = parseSetupArguments(root, ["--app-address", address, "--new-revenuecat-value"]);
+  assert.equal(parsed.config.app.address, address);
+  assert.equal(parsed.options.newRevenueCatValue, true);
+  assert.deepEqual(
+    parseSetupArguments(root, ["--app-address", address, "--no-onboarding"]).fields,
+    ["--no-onboarding"],
+  );
+  const website = {
+    ...rest,
+    destination: { origin: "https://fernway.app", proofFile: "public/a.txt" },
+    program: { ...input.program, eligibleStripeProductIds: [] },
+    webhook: null,
+    stripe: "later",
+  };
+  writeFileSync(join(root, "commish.setup.json"), JSON.stringify(website));
+  assert.deepEqual(parseSetupArguments(root, ["--new-revenuecat-value"]).fields, [
+    "--new-revenuecat-value",
+  ]);
+});
+
+test("the plan names an app as the other way, and its own steps", (t) => {
+  const root = directory(t);
+  const empty = planSetup(root, parseSetupConfig({ version: 1 })).configuration;
+  assert.deepEqual(
+    empty.alternatives.map((other) => [other.field, other.insteadOf]),
+    [["app.address", ["destination", "stripe"]]],
+  );
+  const plan = planSetup(root, parseSetupConfig(input));
+  assert.deepEqual(plan.repository.warnings, []);
+  assert.deepEqual(plan.configuration.alternatives, []);
+  assert(plan.humanActions.includes("add_the_webhook_in_revenuecat"));
+  assert(!plan.nextSteps.some((step) => /sdk|destination|checkout/.test(step)));
+  const { program: _, ...unfinished } = input;
+  const missing = planSetup(root, parseSetupConfig(unfinished));
+  assert.deepEqual(
+    missing.configuration.missingInputs.map((item) => item.field),
+    ["program.name", "program.slug", "program.category"],
+  );
+  assert.deepEqual(missing.nextSteps, ["supply_missing_inputs", "rerun_setup_plan"]);
+});
+
+test("only an app's approval asks to create credentials", () => {
+  assert.deepEqual(proposeSetupOnboarding().request.scopes, setupOnboardingScopes);
+  const { scopes } = proposeSetupOnboarding({ app: true }).request;
+  assert.deepEqual(scopes, setupAppOnboardingScopes);
+  assert.deepEqual(
+    scopes.filter((scope) => !setupOnboardingScopes.includes(scope)),
+    ["credentials.write"],
+  );
 });
 
 test("the RevenueCat value is kept before it is sent, and a lost answer sends the same one", async (t) => {
@@ -430,4 +529,164 @@ test("busy is waited out, a passing failure keeps waiting, and a refusal ends se
       operation === "app_keys.create" ? { appKey: { key: "cm_test_sk_x" } } : next(),
   });
   await assert.rejects(run(directory(t), lying), /^Error: invalid_response$/);
+});
+
+test("an app gets no destination and no server credential", async (t) => {
+  const root = directory(t),
+    calls = [];
+  const record = (name, value) => async (body) => {
+    calls.push([name, body]);
+    return value;
+  };
+  const session = {
+    createApplication: record("application", { application: { id: applicationId } }),
+    createProgram: record("program", { program: { id: programId } }),
+    createTerms: record("terms", { term: { version: 1, effectiveAt: "2026-12-29T12:00:00Z" } }),
+    readReadiness: record("readiness", {
+      program: { id: programId, applicationId },
+      credentialActive: false,
+      testEvidence: {},
+      actions: ["replace_revoked_credential", "activate_program"],
+      integrationVerified: false,
+    }),
+  };
+  const result = await provisionSetup(root, config, openSetupProgress(root, config), session, {
+    status: "authorized",
+    mode: "test",
+    workspaceId,
+  });
+  assert.deepEqual(
+    calls.map(([name]) => name),
+    ["application", "program", "terms", "readiness"],
+  );
+  assert.equal(calls[3][1].credentialId, "key_cli_setup_unissued");
+  assert.equal(result.credentialsFile, null);
+  assert.deepEqual(result.readiness.actions, ["activate_program"]);
+  assert.equal(result.readiness.credentialActive, null);
+  assert(!existsSync(join(root, ".commish/setup/test/credentials.env")));
+});
+
+test("setup asks for no website access, and goes nowhere without onboarding access", async () => {
+  const outcomes = [];
+  const attempt = async ({ onboarding, authorize } = {}) => {
+    const requests = [],
+      seen = [];
+    let revoked = 0;
+    const result = await runSetup(
+      "/repo",
+      config,
+      { appUrl: "https://app.commish.sh", noOpen: true, waitSeconds: 0 },
+      {
+        progress: () => ({ read: () => null }),
+        notify: () => {},
+        now: () => 0,
+        authorize: async (request) => {
+          requests.push(request);
+          if (authorize) return authorize();
+          return {
+            session: {
+              revoke: async () => {
+                revoked++;
+              },
+            },
+            receipt: { workspaceId, expiresAt: "2026-12-29T12:10:00Z" },
+            onboarding: { scopes: ["programs.write"], expiresIn: 86400 },
+          };
+        },
+        onboarding: {
+          propose: (options) => {
+            seen.push(options);
+            return { token: "t", request: { scopes: [] } };
+          },
+          store: async () =>
+            onboarding ?? { authorizationFile: "stored.json", status: "authorized" },
+        },
+        provision: async () => assert.fail("the app's part decides when to provision"),
+        app: async (_root, _config, context) => {
+          seen.push(context.authFile);
+          await assert.rejects(context.provision(), /the app's part decides/);
+          return { status: "configured", mode: "test" };
+        },
+      },
+    ).catch((error) => error);
+    outcomes.push({ result, requests, seen, revoked });
+    return outcomes.at(-1);
+  };
+  const { result, requests, seen, revoked } = await attempt();
+  assert.deepEqual(requests[0].operations, [
+    "workspace.read",
+    "application.write",
+    "program.write",
+    "terms.write",
+    "readiness.read",
+  ]);
+  assert.deepEqual(seen, [{ app: true }, "stored.json"]);
+  assert.equal(result.onboarding.authorizationFile, "stored.json");
+  assert.equal(revoked, 1);
+  // Nothing was made yet, so a grant that couldn't be kept ends it here.
+  const lost = await attempt({
+    onboarding: { authorizationFile: null, status: "unavailable", code: "service_unavailable" },
+  });
+  assert.equal(lost.result.message, "service_unavailable");
+  assert.equal(lost.revoked, 1);
+  // A server that doesn't know that access is not asked a second time without it.
+  const old = await attempt({
+    authorize: () => {
+      throw new Error("invalid_request");
+    },
+  });
+  assert.equal(old.result.message, "invalid_request");
+  assert.equal(old.requests.length, 1);
+});
+
+test("the text names the file with the value, the key for the app, and each refusal", async (t) => {
+  const root = directory(t);
+  writeFileSync(join(root, "commish.setup.json"), JSON.stringify(input));
+  const text = async (execute, args = []) => {
+    const out = [],
+      notes = [];
+    const code = await runSetupCommand(args, {
+      root,
+      execute,
+      out: (line) => out.push(line),
+      diagnostic: (line) => notes.push(line),
+    });
+    return [code, out.join("\n"), notes.join("\n")];
+  };
+  const action = {
+    action: "connect_revenuecat",
+    url: "https://app.revenuecat.com",
+    webhookUrl,
+    authorizationHeaderFile: ".commish/revenuecat/x-1.txt",
+  };
+  const [code, out, notes] = await text(async (_root, _config, _options, { notify }) => {
+    notify({ status: "browser_action_required", mode: "test", ...action });
+    return {
+      ...provisioned,
+      status: "action_required",
+      app: { name: "Fernway", bundleId: "com.fernway.app", appKey },
+      browserActions: [{ ...action, authorizationHeaderFile: null }],
+    };
+  });
+  assert.equal(code, 2);
+  assert.match(notes, /Webhook URL: https:\/\/app\.commish\.sh\/api\/webhooks\/revenuecat\//);
+  assert.match(notes, /the line in \.commish\/revenuecat\/x-1\.txt/);
+  assert.match(out, new RegExp(`App key, for CommishKit in the app: ${appKey}`));
+  assert.match(out, /--new-revenuecat-value, which stops the old one at once/);
+  assert.match(out, /Run commish status for the next step/);
+  assert(!/Credentials file/.test(out));
+  for (const [refusal, expected] of [
+    ["app_not_found", /app\.address/],
+    ["application_app_locked", /second product/],
+    ["checkout_kind_locked", /second product/],
+    ["app_store_unavailable", /in a minute/],
+    ["revenuecat_value_changed", /without --new-revenuecat-value/],
+    ["access_denied", /must approve\. An app is set up with the onboarding access/],
+  ]) {
+    const [failed, said] = await text(async () => {
+      throw new Error(refusal);
+    });
+    assert.equal(failed, 1);
+    assert.match(said, expected, refusal);
+  }
 });

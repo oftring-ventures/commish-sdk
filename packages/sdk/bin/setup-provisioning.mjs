@@ -2,6 +2,8 @@ import { parseSetupConfig } from "./setup-config.mjs";
 import { writeSetupFile } from "./setup-files.mjs";
 import { persistSetupWebhookSecret, provisionSetupCredential } from "./setup-secrets.mjs";
 
+// Readiness asks for a credential by ID; this one names none.
+const unissued = "key_cli_setup_unissued";
 // Resume from immutable resource identities; each server command rechecks the
 // current grant. Replays never replace customized resources or local files.
 export async function provisionSetup(
@@ -34,32 +36,35 @@ export async function provisionSetup(
     application = { id: receipt.application.id };
     progress.save("application", application);
   }
-  const destinationInput = { applicationId: application.id, origin: config.destination.origin };
-  active();
-  const registered = await session.registerDestination(destinationInput);
   active();
   let proof = null;
-  if (registered.destination.status === "pending") {
-    writeSetupFile(
-      root,
-      config.destination.proofFile,
-      `${registered.destination.challenge.value}\n`,
-    );
-    try {
-      active();
-      await session.verifyDestination(destinationInput);
-    } catch (error) {
-      if (
-        !["challenge_mismatch", "verification_unavailable", "origin_not_public"].includes(
-          error?.message,
+  if (config.app) progress.save("checkout", { kind: "app" });
+  else {
+    const destinationInput = { applicationId: application.id, origin: config.destination.origin };
+    const registered = await session.registerDestination(destinationInput);
+    active();
+    if (registered.destination.status === "pending") {
+      writeSetupFile(
+        root,
+        config.destination.proofFile,
+        `${registered.destination.challenge.value}\n`,
+      );
+      try {
+        active();
+        await session.verifyDestination(destinationInput);
+      } catch (error) {
+        if (
+          !["challenge_mismatch", "verification_unavailable", "origin_not_public"].includes(
+            error?.message,
+          )
         )
-      )
-        throw error;
-      proof = {
-        path: config.destination.proofFile,
-        url: `${config.destination.origin}/.well-known/commish-verification.txt`,
-        code: error.message,
-      };
+          throw error;
+        proof = {
+          path: config.destination.proofFile,
+          url: `${config.destination.origin}/.well-known/commish-verification.txt`,
+          code: error.message,
+        };
+      }
     }
   }
   active();
@@ -74,20 +79,24 @@ export async function provisionSetup(
   } else {
     const current = await session.readReadiness({
       programId: program.id,
-      credentialId: progress.read("credential")?.id ?? "key_cli_setup_unissued",
+      credentialId: progress.read("credential")?.id ?? unissued,
     });
     if (current.program.applicationId !== application.id) throw new Error("setup_config_conflict");
   }
   active();
   const terms = await session.createTerms({ ...config.terms, programId: program.id });
   active();
-  const credentials = await provisionSetupCredential(root, progress, session, {
-    mode: config.mode,
-    applicationId: application.id,
-    programId: program.id,
-    // The deployment setup ran against; the credential file names its API.
-    ...(appUrl ? { appUrl } : {}),
-  });
+  // An app carries its app key and has no server to call from, so it gets no
+  // credential: a secret key nobody uses is one more to lose.
+  const credentials = config.app
+    ? null
+    : await provisionSetupCredential(root, progress, session, {
+        mode: config.mode,
+        applicationId: application.id,
+        programId: program.id,
+        // The deployment setup ran against; the credential file names its API.
+        ...(appUrl ? { appUrl } : {}),
+      });
   active();
   let webhook = null;
   if (config.webhook) {
@@ -103,13 +112,22 @@ export async function provisionSetup(
   }
   const readinessInput = {
     programId: program.id,
-    credentialId: credentials.credentialId,
+    credentialId: credentials?.credentialId ?? unissued,
     ...(webhook ? { webhookId: webhook.endpointId } : {}),
   };
   active();
-  const readiness = await session.readReadiness(readinessInput);
+  let readiness = await session.readReadiness(readinessInput);
   active();
   if (readiness.program.applicationId !== application.id) throw new Error("setup_config_conflict");
+  // What readiness says about a credential and a website's checkout is not
+  // about an app.
+  if (config.app)
+    readiness = {
+      ...readiness,
+      credentialActive: null,
+      testEvidence: null,
+      actions: readiness.actions.filter((action) => action !== "replace_revoked_credential"),
+    };
   return {
     status: "configured",
     mode: config.mode,
@@ -121,7 +139,7 @@ export async function provisionSetup(
     // The configured return window, or the server's default when none was
     // chosen; null when the server does not report one.
     returnWindowDays: terms.term.returnWindowDays ?? null,
-    credentialsFile: credentials.path,
+    credentialsFile: credentials?.path ?? null,
     webhookFile: webhook?.path ?? null,
     proof,
     readiness,
