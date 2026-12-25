@@ -122,7 +122,15 @@ export function secondsFrom(value = "3600") {
  */
 export async function runReferralsCommand(
   args,
-  { help, optionsFrom, run, eventText, resultText, guidance },
+  {
+    help,
+    optionsFrom,
+    run,
+    eventText,
+    resultText,
+    guidance,
+    exitCode = ({ status }) => (status === "waiting" ? 2 : 0),
+  },
   {
     root = process.cwd(),
     stdin = process.stdin,
@@ -161,7 +169,11 @@ export async function runReferralsCommand(
     let spaced = false;
     const result = await run(root, options, {
       ...tools,
+      env,
       signal,
+      // For a command that asks questions, and draws on the terminal by itself.
+      person: interactive ? { look, stdin, stdout, openBrowser, stop: stopNow } : null,
+      stdin,
       sleep: (ms) =>
         delay(ms, undefined, { signal }).catch(() => {
           fail("interrupted");
@@ -187,7 +199,7 @@ export async function runReferralsCommand(
       },
     });
     finish(result);
-    return result.status === "waiting" ? 2 : 0;
+    return exitCode(result);
   } catch (error) {
     const receipt = errorReceipt(signal.aborted ? new CliError("interrupted") : error);
     finish({ ...receipt, guidance: guide(receipt.code, receipt) });
