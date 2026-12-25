@@ -84,3 +84,15 @@ test("every card has the size that was promised, whatever stands on it", () => {
           assert.deepEqual([...new Set(card.map(width))], [across], what);
         }
 });
+
+test("without colors, both sides are equally high, however long the note is", () => {
+  const look = { depth: 1, bold: (text) => text };
+  const high = (note, size) =>
+    [false, true].map((back) => cardLines(look, { finish: "ink", note }, { back, size }).length);
+  for (const size of ["large", "small"])
+    for (const note of ["", "Thank you."]) assert.deepEqual(high(note, size), [6, 6]);
+  // The longest note there can be, in narrow and in wide letters.
+  assert.deepEqual(high("A long note. ".repeat(11).slice(0, 140), "small"), [8, 8]);
+  assert.deepEqual(high("陳".repeat(140), "large"), [10, 10]);
+  assert.deepEqual(high("陳".repeat(140), "small"), [9, 9]);
+});

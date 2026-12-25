@@ -164,7 +164,7 @@ function words({ business, person, gives, until, note, from }, back, [across, do
 }
 
 /** Without colors: the same words in a frame. */
-function framed(face, back, look, [across]) {
+function framed(face, back, look, [across, down]) {
   const inside = across - 4;
   const row = (text = "", right = "", bold = false) => {
     const left = fit(text, inside - (right ? width(right) + 2 : 0));
@@ -172,15 +172,15 @@ function framed(face, back, look, [across]) {
     return `│ ${bold ? look.bold(left) : left}${space}${right} │`;
   };
   const { business, person, gives, until, note, from } = face;
-  const written = lines(note || "", inside);
+  // Both sides are as high as the note needs, so that turning the card moves nothing.
+  const written = lines(note || "", inside).slice(0, down - 5);
   while (written.length < 3) written.push("");
   const beside = until && width(gives || "") + 2 + width(until) <= inside;
   const rows = back
-    ? // As high as the front, so that turning it moves nothing.
-      [...written.map((text) => row(text)), row(from || "")]
+    ? [...written.map((text) => row(text)), row(from || "")]
     : [
         row(business || "", beside ? "" : until || ""),
-        row(),
+        ...written.slice(2).map(() => row()),
         row(person || "", "", true),
         row(gives || "", beside ? until : ""),
       ];
