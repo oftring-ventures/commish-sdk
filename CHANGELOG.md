@@ -3,7 +3,7 @@
 Notable changes to `@commish/sdk`, `@commish/next`, and `commish`, which release
 together with one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.12.0 - 2026-12-25
 
 ### Added
 
@@ -34,6 +34,13 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   `--plan` shows every change first, and `--key-only` makes the key for any other app.
 - `@commish/sdk/passes`, the call those files make: `passes.redeem(ticket, customerId)`
   answers with what the pass gives and until when, or null.
+
+### Changed
+
+- `commish api list` and `commish api schema` describe operations in the words production
+  publishes now. A customer's Stripe charge can be a bank debit, whose ID starts with `py_`.
+- The SDK, Next adapter and `commish` launcher release together at 0.12.0.
+  The launcher pins `@commish/sdk@0.12.0`; Next accepts `@commish/sdk@~0.12.0`.
 
 ### Security
 

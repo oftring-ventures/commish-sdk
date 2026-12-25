@@ -5,7 +5,7 @@
     "getWebhookDelivery": {
       "method": "GET",
       "path": "/webhook-deliveries/{deliveryId}",
-      "summary": "Read one workspace delivery's metadata",
+      "summary": "Read one workspace delivery’s metadata",
       "parameters": [
         {
           "schema": {
@@ -75,7 +75,7 @@
     "getPayout": {
       "method": "GET",
       "path": "/payouts/{payoutId}",
-      "summary": "Read related payout status in the key's mode",
+      "summary": "Read related payout status in the key’s mode",
       "parameters": [
         {
           "schema": {
@@ -94,7 +94,7 @@
     "listMemberships": {
       "method": "GET",
       "path": "/memberships",
-      "summary": "Page through memberships in the key's mode and immutable accepted offers",
+      "summary": "Page through memberships in the key’s mode and immutable accepted offers",
       "parameters": [
         {
           "schema": {
@@ -145,7 +145,7 @@
     "lookupConversion": {
       "method": "GET",
       "path": "/conversions",
-      "summary": "Look up a conversion by the payment's external ID",
+      "summary": "Look up a conversion by the payment’s external ID",
       "parameters": [
         {
           "schema": {
@@ -241,7 +241,7 @@
     "getConversion": {
       "method": "GET",
       "path": "/conversions/{conversionId}",
-      "summary": "Read one conversion in the key's mode/application/workspace scope",
+      "summary": "Read one conversion in the key’s mode/application/workspace scope",
       "parameters": [
         {
           "schema": {
@@ -342,7 +342,7 @@
     "getRefund": {
       "method": "GET",
       "path": "/refunds/{refundId}",
-      "summary": "Resolve a webhook subject in the key's scope",
+      "summary": "Resolve a webhook subject in the key’s scope",
       "parameters": [
         {
           "schema": {
@@ -361,7 +361,7 @@
     "getCommission": {
       "method": "GET",
       "path": "/commissions/{commissionId}",
-      "summary": "Resolve a webhook subject in the key's scope",
+      "summary": "Resolve a webhook subject in the key’s scope",
       "parameters": [
         {
           "schema": {
@@ -380,7 +380,7 @@
     "getProgram": {
       "method": "GET",
       "path": "/programs/{programId}",
-      "summary": "Read current program configuration and terms in the key's mode",
+      "summary": "Read current program configuration and terms in the key’s mode",
       "parameters": [
         {
           "schema": {
@@ -399,7 +399,7 @@
     "listCustomers": {
       "method": "GET",
       "path": "/customers",
-      "summary": "Page through customers in the key's mode in creation order",
+      "summary": "Page through customers in the key’s mode in creation order",
       "parameters": [
         {
           "schema": {
@@ -449,7 +449,7 @@
     "getCustomer": {
       "method": "GET",
       "path": "/customers/{customerId}",
-      "summary": "Read one customer in the key's workspace and mode",
+      "summary": "Read one customer in the key’s workspace and mode",
       "parameters": [
         {
           "schema": {
@@ -516,7 +516,7 @@
               "chargeId": {
                 "type": "string",
                 "maxLength": 255,
-                "pattern": "^ch_[A-Za-z0-9_]+$"
+                "pattern": "^(ch|py)_[A-Za-z0-9_]+$"
               }
             },
             "required": ["accountId"],
@@ -692,7 +692,7 @@
     "createInvitation": {
       "method": "POST",
       "path": "/programs/{programId}/invitations",
-      "summary": "Invite a creator to a program",
+      "summary": "Invite a partner to a program",
       "parameters": [
         {
           "schema": {
