@@ -6,6 +6,12 @@ or a checkout on another device. The referral travels with the buyer's account
 instead. Your server claims it for your customer when the buyer verifies an
 account, and every later sale for that customer finds it.
 
+**An iPhone app that uses RevenueCat needs no server code.** Add
+[CommishKit](https://github.com/oftring-ventures/commish-swift) to the app: the
+customer enters the partner's code there, and RevenueCat reports the purchases.
+Set it up with `commish setup` and `app.address`. Choose that or this guide for a
+product, never both: a purchase reported both ways would be counted twice.
+
 Commish trusts what your server reports, as it does for every sale that does not
 come through Stripe. Commish is USD-only. Every call below runs on your server
 with an application-scoped secret key (`new Commish({ secretKey })` from
