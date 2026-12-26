@@ -31,6 +31,52 @@ function fixture(t, typed = true) {
   };
 }
 
+for (const typed of [true, false]) {
+  const ext = typed ? "ts" : "js";
+  test(`capture and link routes work with Cache Components in .${ext} projects`, (t) => {
+    const f = fixture(t, typed);
+    writeFileSync(
+      join(f.root, typed ? "next.config.ts" : "next.config.mjs"),
+      "export default { cacheComponents: true };\n",
+    );
+    const routes = [
+      [["init", "--write"], `app/api/commish/attribution/route.${ext}`, "POST"],
+      [["links", "init", "--apply"], `app/c/[creator]/route.${ext}`, "GET"],
+    ];
+    for (const [args, path, method] of routes) {
+      assert.equal(f.run(...args, "--json").status, 0);
+      const source = readFileSync(join(f.root, path), "utf8");
+      assert.match(source, new RegExp(`export const ${method} = create`));
+      assert.doesNotMatch(source, /export const (runtime|dynamic)\b/);
+      assert.equal(f.run(...args, "--json").out.files[0].status, "unchanged");
+    }
+  });
+}
+
+test("repeat installs preserve previous route templates but still reject edits", (t) => {
+  const f = fixture(t);
+  const runtime = 'export const runtime = "nodejs";\n';
+  for (const [args, path, settings] of [
+    [["init", "--write"], "app/api/commish/attribution/route.ts", runtime],
+    [
+      ["links", "init", "--apply"],
+      "app/c/[creator]/route.ts",
+      `${runtime}export const dynamic = "force-dynamic";\n`,
+    ],
+  ]) {
+    assert.equal(f.run(...args, "--json").status, 0);
+    const file = join(f.root, path);
+    const previous = readFileSync(file, "utf8").replace("\n\n", `\n\n${settings}`);
+    writeFileSync(file, previous);
+    assert.equal(f.run(...args, "--json").out.files[0].status, "unchanged");
+    assert.equal(readFileSync(file, "utf8"), previous);
+    const edited = `${previous}// custom\n`;
+    writeFileSync(file, edited);
+    assert.equal(f.run(...args, "--json").status, 1);
+    assert.equal(readFileSync(file, "utf8"), edited);
+  }
+});
+
 test("links init plans by default and applies only a missing route", (t) => {
   const f = fixture(t);
   const planned = f.run("links", "init", "--json");

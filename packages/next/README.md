@@ -33,12 +33,17 @@ Create `app/api/commish/attribution/route.ts` (or under `src/app`):
 ```ts
 import { createAttributionHandler } from "@commish/next";
 
-export const runtime = "nodejs";
 export const POST = createAttributionHandler({
   apiUrl: process.env.COMMISH_API_URL,
   secretKey: process.env.COMMISH_SECRET_KEY,
 });
 ```
+
+This route and the [referral link route](#referral-links-on-your-own-domain)
+use the default Node.js runtime and run on demand. If you enable
+`cacheComponents: true` in Next.js, remove the `runtime` and `dynamic` exports
+from older copies of these two route files. The installer leaves existing files
+in place.
 
 The route exchanges the referral with Commish and stores successful attribution
 in an HttpOnly cookie. Configure the API base explicitly for the selected deployment;
@@ -193,8 +198,6 @@ pnpm exec commish-next links verify --json
 // app/c/[creator]/route.ts
 import { createReferralLinkRoute } from "@commish/next/links";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
 export const GET = createReferralLinkRoute(() => ({
   secretKey: process.env.COMMISH_SECRET_KEY!,
   apiUrl: process.env.COMMISH_API_URL,
