@@ -87,7 +87,7 @@ function filesAt(root) {
 // change a URL, the Pages Router shares the namespace, and a dynamic or
 // catch-all route that could answer the address means only its owner can hand
 // the address over. File non-overwrite alone does not establish that.
-function claim(app, segment, path, content) {
+function claim(app, segment, path, content, previous) {
   safe(path);
   const inventory = filesAt(app);
   const legacy = ["pages", "src/pages"]
@@ -121,8 +121,11 @@ function claim(app, segment, path, content) {
   const isRoute = (file) => /\/(page|route)\.[jt]sx?$/.test(file);
   const base = { path, content, inventory, routeParts };
   const entry = stat(path);
-  if (entry?.isFile() && readFileSync(path, "utf8") === content)
-    return { ...base, status: "unchanged", existing: path };
+  if (entry?.isFile()) {
+    const current = readFileSync(path, "utf8");
+    if (current === content || current === previous)
+      return { ...base, status: "unchanged", existing: path };
+  }
   // Anything else already under the segment, in either router, owns it. That
   // includes the same route in a route group or with another extension.
   const occupied =
@@ -159,16 +162,20 @@ function plan(prefix) {
   const typed = Boolean(stat("tsconfig.json") || stat(`${app}/layout.tsx`));
   const segment = prefix.slice(1);
   const path = `${app}/${segment}/[creator]/route.${typed ? "ts" : "js"}`;
-  const content = `import { createReferralLinkRoute } from "@commish/next/links";
+  // This request-dependent GET already runs on demand in Next 16. Leaving out
+  // both segment settings also works when Cache Components is enabled.
+  const route = (settings = "") => `import { createReferralLinkRoute } from "@commish/next/links";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-// One route serves every current and future creator: ${prefix}/<handle>.
+${settings}// One route serves every current and future creator: ${prefix}/<handle>.
 export const GET = createReferralLinkRoute(() => ({
   secretKey: process.env.COMMISH_SECRET_KEY${typed ? "!" : ""},
   apiUrl: process.env.COMMISH_API_URL,
 }));
 `;
+  const content = route();
+  const previous = route(
+    'export const runtime = "nodejs";\nexport const dynamic = "force-dynamic";\n',
+  );
   safe(path);
   // A Commish Pages page at this address, inside a route group or not, already
   // forwards creators who have no page, so nothing is installed beside it.
@@ -185,7 +192,11 @@ export const GET = createReferralLinkRoute(() => ({
       readFileSync(file, "utf8").includes("@commish/next/pages"),
   );
   if (pagesPage) return { app, path, content, status: "served_by_pages", existing: pagesPage };
-  const { inventory: _files, routeParts: _parts, ...claimed } = claim(app, segment, path, content);
+  const {
+    inventory: _files,
+    routeParts: _parts,
+    ...claimed
+  } = claim(app, segment, path, content, previous);
   return { app, ...claimed };
 }
 
