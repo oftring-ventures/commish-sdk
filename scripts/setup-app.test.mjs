@@ -20,6 +20,7 @@ import {
   setupApp,
 } from "../packages/sdk/bin/setup-app.mjs";
 import { appStoreId } from "../packages/sdk/bin/setup-config.mjs";
+import { openSetupProgress } from "../packages/sdk/bin/setup-progress.mjs";
 
 const workspaceId = "wrk_123456789012",
   applicationId = "app_123456789012",
@@ -28,6 +29,23 @@ const workspaceId = "wrk_123456789012",
   appKey = `cm_app_${"k".repeat(43)}`,
   webhookUrl = "https://app.commish.sh/api/webhooks/revenuecat/rcc_123456789012";
 const config = { mode: "test", app: { address } };
+// The real journal, so a step it doesn't know fails here too.
+const journal = (root) =>
+  openSetupProgress(root, {
+    version: 1,
+    application: { name: "Fernway" },
+    destination: { origin: "https://fernway.example", proofFile: "public/proof.txt" },
+    program: { name: "Fernway", slug: "fernway", category: "SaaS", eligibleStripeProductIds: [] },
+    terms: {
+      commission: { type: "percentage", basisPoints: 1500 },
+      recurrence: { kind: "first_payment" },
+      perSaleCap: null,
+      disclosureText: "I earn a commission.",
+    },
+    participantConsent: "commish_hosted",
+    webhook: null,
+    stripe: "later",
+  });
 const directory = (t) => {
   const root = mkdtempSync(join(tmpdir(), "commish-app-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -231,7 +249,12 @@ async function run(root, f, { onSleep = () => {}, waitSeconds = 30, ...options }
     {
       workspaceId,
       authFile: "a.json",
-      progress: { save: (...entry) => saved.push(entry) },
+      progress: {
+        save: (...entry) => {
+          journal(root).save(...entry);
+          saved.push(entry);
+        },
+      },
       provision: async () => {
         order.push(...f.names());
         return structuredClone(provisioned);
