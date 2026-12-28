@@ -54,7 +54,7 @@ const directory = (t) => {
 // The server's side of the six operations, as far as setup depends on it.
 function server({ value = null, listing = null, answer = (_, next) => next() } = {}) {
   const requests = [],
-    state = { value, listing, checkoutKind: null, reachedAt: null };
+    state = { value, listing, checkoutKind: null, reachedAt: null, appKey: null, keysMade: 0 };
   const connection = () =>
     state.value && {
       id: "rcc_123456789012",
@@ -89,7 +89,12 @@ function server({ value = null, listing = null, answer = (_, next) => next() } =
       };
       return { app: state.listing };
     },
-    "app_keys.create": () => ({ appKey: { key: appKey, createdAt: "2026-12-29T12:00:00.000Z" } }),
+    // One key a product: asked again, the server answers with the one it made.
+    "app_keys.create": () => {
+      if (!state.appKey) state.keysMade += 1;
+      state.appKey ??= { key: appKey, createdAt: "2026-12-29T12:00:00.000Z" };
+      return { appKey: state.appKey };
+    },
     "revenuecat.get": () => ({ connection: connection() }),
     "revenuecat.set_value": ({ valueHash, replaces }) => {
       if (state.value?.hash !== valueHash) {
@@ -338,6 +343,8 @@ test("a second run repeats no write that isn't needed", async (t) => {
     "app_keys.create",
   ]);
   assert.equal(result.status, "configured");
+  // The key is asked for again, and is the one the app already carries.
+  assert.deepEqual([result.app.appKey, f.state.keysMade], [appKey, 1]);
   assert.deepEqual(
     notices.map((notice) => notice.status),
     ["provisioned"],

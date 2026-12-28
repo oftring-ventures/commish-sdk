@@ -139,6 +139,9 @@ export async function provisionApp(call, mode, { applicationId, programId, addre
   let app = report.app?.listing ?? null;
   if (app?.storeAppId !== appStoreId(address))
     app = (await call("applications.set_app", { applicationId, address })).app;
+  // A product has one app key: asked again, Commish answers with the same one and
+  // makes no other. It is no secret. It ships inside the app, where anyone can read
+  // it, and it only says which product a code is for, so it is shown in full.
   const { appKey } = await call("app_keys.create", { applicationId });
   if (
     !record(app) ||
