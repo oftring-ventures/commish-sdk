@@ -8,6 +8,7 @@ import {
   managementUrl,
   readManagementAuthorization,
 } from "./management-client.mjs";
+import { heldRevenueCatValue, readRevenueCatConnection } from "./setup-app.mjs";
 import { parseSetupConfig } from "./setup-config.mjs";
 import { readSetupFile } from "./setup-files.mjs";
 import { setupOnboardingScopes } from "./setup-onboarding.mjs";
@@ -31,8 +32,28 @@ const steps = [
   "webhook_delivery",
   "integration_activated",
 ];
+// A product whose customers pay in its iPhone app has no website and no Stripe.
+// A free trial passes its test, so a paid sale is no step of its own.
+const appSteps = [
+  "configuration",
+  "setup_approved",
+  "resources_provisioned",
+  "management_access",
+  "app_on_record",
+  "app_key",
+  "revenuecat_connected",
+  "program_active",
+  "rehearsal",
+  "app_test_purchase",
+  // Before the webhook: a trial passes the test and sends the webhook nothing yet.
+  "integration_activated",
+  "webhook_delivery",
+];
 // The diagnostics checks each remote step rests on.
 const checksFor = {
+  app_on_record: ["app_listing"],
+  app_key: ["app_key"],
+  revenuecat_connected: ["revenuecat_connected"],
   destination_verified: ["verified_origin"],
   stripe_connected: ["stripe_connection"],
   eligible_products: ["eligible_products"],
@@ -60,6 +81,21 @@ const conversionGuidance = {
   commission_observed:
     "Read the conversion's commissions (commish conversions commissions <conversionId>) and resolve eligibility.",
 };
+// What the owner's own test in the app needs next, from the facts reported.
+function appTestGuidance(test) {
+  if (!test.entry)
+    return "Enter the test code in the app on an iPhone, then buy in Apple's sandbox.";
+  if (!test.entry.signed)
+    return "The test code came from a simulator, which can't pass the test. Enter it in the app on an iPhone.";
+  if (!test.entry.listedApp)
+    return "The test code came from a copy of the app with another bundle ID. Enter it in a copy with the bundle ID of the app on record.";
+  if (test.purchase)
+    return "The purchase arrived, but RevenueCat isn't reaching Commish right now. Check the webhook's URL and authorization header value in RevenueCat.";
+  // An older purchase that credited no one may be a colleague's from last week.
+  if (test.unmatched && Date.parse(test.unmatched.at) > Date.parse(test.entry.at))
+    return "A sandbox purchase arrived after the code, from a customer who had entered none. Check that the app gives CommishKit the customer ID that RevenueCat uses, and names it again after every sign-in and sign-out. Then enter the code and buy again.";
+  return "Buy in Apple's sandbox as the customer who entered the code. RevenueCat reports a purchase within a few minutes.";
+}
 export const statusHelp = () => ({
   version: 1,
   status: "help",
@@ -77,6 +113,7 @@ export const statusHelp = () => ({
   purpose:
     "Reports each onboarding step for the install in the current directory with its status, the evidence that status rests on and the exact next command or browser action.",
   steps,
+  appSteps,
   stepStatuses: ["met", "unmet", "not_applicable", "unknown"],
   reads: {
     localFiles: [
@@ -85,7 +122,11 @@ export const statusHelp = () => ({
       ".commish/setup/<mode>/credentials.env (checked against the mode and recorded resources, never printed)",
       ".commish/management/<request-id>/authorization.json",
     ],
-    requests: ["GET /grants", "diagnostics.get"],
+    requests: [
+      "GET /grants",
+      "diagnostics.get",
+      "revenuecat.get (only while an app waits for RevenueCat, and with credentials.read)",
+    ],
     requiredScope: "diagnostics.read",
   },
   authorization:
@@ -130,7 +171,7 @@ function readConfiguration(root, path, modeFlag) {
   return {
     ...(parsed.kind === "ready"
       ? { state: "ready", config: parsed.config }
-      : { state: parsed.kind, fields: parsed.fields }),
+      : { state: parsed.kind, fields: parsed.fields, inApp: parsed.inApp === true }),
     ...(["test", "live"].includes(mode) ? { mode } : {}),
   };
 }
@@ -222,6 +263,13 @@ export async function executeStatus(args, options = {}) {
         journal.intent.fingerprint,
     config = configuration.state === "ready" && !conflict ? configuration.config : null,
     conflicted = conflict ? { reason: "setup_config_conflict" } : {};
+  // How customers pay decides the steps: the configuration says it, and without
+  // a usable one what setup recorded, or else what the configuration began.
+  const inApp = config
+    ? Boolean(config.app)
+    : journal.application
+      ? journal.checkout !== null
+      : configuration.inApp === true;
   const workspaceId = journal.workspace?.id ?? null,
     applicationId = journal.application?.id ?? null,
     programId = journal.program?.id ?? null;
@@ -297,12 +345,17 @@ export async function executeStatus(args, options = {}) {
           : "unknown",
     wantsWebhook = webhook === "configured" || webhook === "recorded";
   const files = {
-    credentialsFile: privateFile(
-      root,
-      `${journal.directory}/credentials.env`,
-      // The check setup itself applies before it reuses the file.
-      (body) => setupCredentialMatches(body, { mode, applicationId, programId }),
-    ),
+    // An app has no server key, so setup writes no credential file for it.
+    ...(inApp
+      ? {}
+      : {
+          credentialsFile: privateFile(
+            root,
+            `${journal.directory}/credentials.env`,
+            // The check setup itself applies before it reuses the file.
+            (body) => setupCredentialMatches(body, { mode, applicationId, programId }),
+          ),
+        }),
     ...(wantsWebhook
       ? {
           webhookFile: privateFile(root, `${journal.directory}/webhook.env`, (body) =>
@@ -312,8 +365,11 @@ export async function executeStatus(args, options = {}) {
       : {}),
   };
   const provisioned =
-    Boolean(applicationId && programId && journal.credential) &&
-    files.credentialsFile === "present" &&
+    Boolean(applicationId && programId) &&
+    // What setup makes last: for an app its key, for a website its credential.
+    (inApp
+      ? journal.app !== null
+      : journal.credential !== null && files.credentialsFile === "present") &&
     (!wantsWebhook || (journal.webhook !== null && files.webhookFile === "present"));
   // Met rests on the recorded resources plus a known answer about the webhook,
   // for the setup this configuration identifies.
@@ -336,7 +392,9 @@ export async function executeStatus(args, options = {}) {
       source: journal.directory,
       applicationId,
       programId,
-      credentialId: journal.credential?.id ?? null,
+      ...(inApp
+        ? { appProvisioned: journal.app !== null }
+        : { credentialId: journal.credential?.id ?? null }),
       webhook,
       ...(wantsWebhook ? { webhookId: journal.webhook?.id ?? null } : {}),
       ...files,
@@ -471,10 +529,14 @@ export async function executeStatus(args, options = {}) {
   // One diagnostics read answers every remaining step.
   let checks = null,
     activatedAt = null,
+    appTest = null,
+    revenueCat = null,
     reason = !programId ? "program_not_provisioned" : !usable ? "management_access_required" : null;
   if (!reason)
     try {
-      const diagnostics = (await readDiagnostics(client, programId)).data.report;
+      const answer = (await readDiagnostics(client, programId)).data,
+        diagnostics = answer.report;
+      appTest = record(answer.appTest) ? answer.appTest : null;
       activatedAt = diagnostics.testActivatedAt ?? null;
       if (
         !Array.isArray(diagnostics.checks) ||
@@ -491,6 +553,16 @@ export async function executeStatus(args, options = {}) {
       // Reprinted from the parsed instant, so only a timestamp can reach output.
       if (activatedAt !== null) activatedAt = new Date(activatedAt).toISOString();
       checks = new Map(diagnostics.checks.map((check) => [check.code, check.status]));
+      if (
+        inApp &&
+        checks.get("revenuecat_connected") === "unmet" &&
+        access.scopes.includes("credentials.read")
+      )
+        // Only to name what goes into RevenueCat: without it the step stands.
+        revenueCat = await client
+          .call("revenuecat.get")
+          .then((receipt) => readRevenueCatConnection(receipt.data?.connection ?? null))
+          .catch(() => null);
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
       reason = failureCode(error);
@@ -501,10 +573,10 @@ export async function executeStatus(args, options = {}) {
   const actions = (tail) => ({
     destination_verified: {
       kind: "command",
-      before: `Deploy ${config?.destination.proofFile ?? "the destination proof file"} so that ${config?.destination.origin ?? "<origin>"}/.well-known/commish-verification.txt serves it.`,
+      before: `Deploy ${config?.destination?.proofFile ?? "the destination proof file"} so that ${config?.destination?.origin ?? "<origin>"}/.well-known/commish-verification.txt serves it.`,
       command: `commish manage destinations.verify --body-file commish-destination.json${tail}`,
       bodyFile: "commish-destination.json",
-      body: { applicationId, origin: config?.destination.origin ?? "<origin>" },
+      body: { applicationId, origin: config?.destination?.origin ?? "<origin>" },
     },
     stripe_connected: {
       kind: "browser",
@@ -539,8 +611,9 @@ export async function executeStatus(args, options = {}) {
       // The step stays unknown until a purchase is attributed, so say what follows.
       followedBy: {
         kind: "guidance",
-        guidance:
-          "Open the returned referralUrl and complete a Test purchase in your product. This step is met once that conversion is attributed; running the command again returns the same link.",
+        guidance: inApp
+          ? "Enter the returned testCode in the app on an iPhone, then buy in Apple's sandbox. Running the command again returns the same code."
+          : "Open the returned referralUrl and complete a Test purchase in your product. This step is met once that conversion is attributed; running the command again returns the same link.",
       },
     },
     webhook_delivery: {
@@ -548,12 +621,33 @@ export async function executeStatus(args, options = {}) {
       guidance:
         "Subscribe the webhook endpoint to conversion and commission events, then inspect its deliveries and replay eligible failures.",
     },
+    // Records the test that passed. The server decides whether it did.
     integration_activated: {
-      kind: "browser",
-      url: `${dashboard}?tab=integration`,
-      ...owner,
-      action: "run_diagnostics_then_activate_integration",
+      kind: "command",
+      command: `commish manage programs.mark_tested --body-file commish-tested.json${tail}`,
+      bodyFile: "commish-tested.json",
+      body: { programId },
     },
+    ...(inApp
+      ? {
+          app_on_record: provision,
+          app_key: provision,
+          revenuecat_connected: revenueCat
+            ? {
+                kind: "browser",
+                url: "https://app.revenuecat.com",
+                ...owner,
+                action: "add_the_webhook_and_send_its_test_event",
+                webhookUrl: revenueCat.webhookUrl,
+                authorizationHeaderFile: heldRevenueCatValue(
+                  root,
+                  workspaceId,
+                  revenueCat.valueNumber,
+                ),
+              }
+            : provision,
+        }
+      : {}),
   });
   // A command in next must be one the grant in hand can run. Where its scopes
   // lack what the command needs, next asks for a grant that has them and
@@ -562,10 +656,11 @@ export async function executeStatus(args, options = {}) {
     destination_verified: ["destinations.write"],
     program_active: ["terms.read", "programs.write"],
     rehearsal: ["programs.write"],
+    integration_activated: ["programs.write"],
   };
   // With the grant in hand: its file, or for a token in the environment the
   // endpoint status used when the command would not resolve it by itself.
-  const held = actions(
+  const withGrant = actions(
       `${
         authFile === undefined
           ? client && client.baseUrl !== ambient
@@ -576,7 +671,7 @@ export async function executeStatus(args, options = {}) {
     ),
     granted = actions(` --auth-file <authorizationFile> --mode ${mode} --json`);
   const next = Object.fromEntries(
-    Object.keys(held).map((step) => {
+    Object.keys(withGrant).map((step) => {
       const lacking = (needs[step] ?? []).filter((scope) => !access.scopes?.includes(scope));
       return [
         step,
@@ -595,16 +690,40 @@ export async function executeStatus(args, options = {}) {
               // The new file is used on its own: a token beside it is refused.
               followedBy: { ...granted[step], ...withoutToken },
             }
-          : held[step],
+          : withGrant[step],
       ];
     }),
   );
   const source = "diagnostics.get";
-  for (const step of steps.slice(4)) {
+  for (const step of (inApp ? appSteps : steps).slice(4)) {
     if (reason) add(step, "unknown", { source }, { reason });
     else if (mode === "live" && ["rehearsal", "integration_activated"].includes(step))
       add(step, "not_applicable", { source: "mode" });
-    else if (step === "rehearsal") {
+    else if (inApp && step === "rehearsal")
+      // The owner's test code exists from the first rehearsal on.
+      add(
+        step,
+        activatedAt || appTest?.code ? "met" : "unmet",
+        { source, testCode: Boolean(appTest?.code) },
+        activatedAt || appTest?.code ? {} : { next: next.rehearsal },
+      );
+    else if (step === "app_test_purchase") {
+      const passed = Boolean(activatedAt) || appTest?.ready === true;
+      add(
+        step,
+        passed ? "met" : "unmet",
+        {
+          source,
+          codeEntered: Boolean(appTest?.entry),
+          purchased: Boolean(appTest?.purchase),
+        },
+        passed
+          ? {}
+          : {
+              next: { kind: "guidance", guidance: appTestGuidance(record(appTest) ? appTest : {}) },
+            },
+      );
+    } else if (step === "rehearsal") {
       // No read reports the Test partnership itself; an attributed conversion
       // proves a referral link existed and was used. Rehearsing again is safe.
       const state = checks.get("attributed_conversion_observed");
@@ -679,6 +798,7 @@ function statusText(result) {
     return (
       `commish ${result.command}\n\n${result.purpose}\n` +
       `Steps: ${result.steps.join(", ")}.\n` +
+      `For a product that sells in an iPhone app: ${result.appSteps.join(", ")}.\n` +
       "Reads commish.setup.json and .commish/ in the current directory, then the management grant and one diagnostics report. Changes nothing.\n" +
       "Exit 0 means every step is met, 2 that a step is unmet or unknown, 1 an error. Use --json for evidence."
     );
@@ -686,7 +806,14 @@ function statusText(result) {
   const action = (next) =>
     (next.environment ? `first unset ${next.environment.unset.join(", ")}, then ` : "") +
     (next.kind === "browser"
-      ? `open ${next.url} in the browser (${next.action.replaceAll("_", " ")}).`
+      ? `open ${next.url} in the browser (${next.action.replaceAll("_", " ")}).` +
+        (next.webhookUrl
+          ? `\nWebhook URL: ${next.webhookUrl}\nAuthorization header value: ${
+              next.authorizationHeaderFile
+                ? `the line in ${next.authorizationHeaderFile}`
+                : "the one this business has; it is not in this folder"
+            }`
+          : "")
       : next.kind === "command"
         ? `${next.before ? `${next.before}\nThen run: ` : "run "}${next.command}` +
           (next.body ? `\nBody file ${next.bodyFile}: ${JSON.stringify(next.body)}` : "")

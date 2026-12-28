@@ -84,8 +84,10 @@ export function protectPrivateState(root) {
     fail("setup_state_not_ignored");
 }
 const schemas = {
-  // Recorded last for a product whose customers pay in its app: its app and the
-  // app's key are in place.
+  // Recorded for a product whose customers pay in its app, which has no
+  // credential: a report without the configuration knows why.
+  checkout: (v) => keys(v, ["kind"]) && v.kind === "app",
+  // Recorded last for such a product: its app and the app's key are in place.
   app: (v) => keys(v, ["id"]) && id(v.id, "app"),
   credential: (v) => keys(v, ["id"]) && id(v.id, "key"),
   workspace: (v) => keys(v, ["id"]) && id(v.id, "wrk"),
@@ -144,10 +146,13 @@ export function setupFingerprint(input, appUrl) {
   const appOrigin = setupAppOrigin(appUrl),
     parsed = parseSetupConfig(input);
   if (parsed.kind !== "ready") fail("invalid_setup_config");
+  // The app's address stays out: Apple is asked about it after setup began, and
+  // a mistyped one has to be correctable.
+  const identity = { ...parsed.config, ...(parsed.config.app ? { app: {} } : {}) };
   return {
     config: parsed.config,
     fingerprint: createHash("sha256")
-      .update(canonical({ config: parsed.config, appOrigin }))
+      .update(canonical({ config: identity, appOrigin }))
       .digest("hex"),
   };
 }

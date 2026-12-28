@@ -15,6 +15,7 @@ const fields = [
   "mode",
   "workspace",
   "application",
+  "app",
   "destination",
   "program",
   "terms",
@@ -68,19 +69,31 @@ export function parseSetupConfig(value) {
   const require = (parent, key, field = key) => {
     if (!Object.hasOwn(parent ?? {}, key)) missing.push(field);
   };
+  // A product whose customers pay in its iPhone app has no website to verify
+  // and no Stripe checkout: `app` stands in for `destination` and `stripe`.
+  const inApp = Object.hasOwn(value, "app");
   for (const key of [
     "application",
-    "destination",
+    ...(inApp ? [] : ["destination"]),
     "program",
     "terms",
     "participantConsent",
-    "webhook",
-    "stripe",
+    ...(inApp ? [] : ["webhook", "stripe"]),
   ])
     require(value, key);
   if (value.version !== 1) invalid.push("version");
   const mode = value.mode === undefined ? "test" : value.mode;
-  if (!["test", "live"].includes(mode)) invalid.push("mode");
+  // An app goes Live in the dashboard, once its test has passed.
+  if (!["test", "live"].includes(mode) || (inApp && mode === "live")) invalid.push("mode");
+  if (inApp) {
+    if (!known(value.app, ["address"])) invalid.push("app");
+    else {
+      require(value.app, "address", "app.address");
+      if (value.app.address !== undefined && !appStoreId(value.app.address))
+        invalid.push("app.address");
+    }
+    for (const key of ["destination", "stripe"]) if (Object.hasOwn(value, key)) invalid.push(key);
+  }
   try {
     validateSetupWorkspace(value.workspace);
   } catch {
@@ -92,7 +105,7 @@ export function parseSetupConfig(value) {
   )
     invalid.push("application.name");
   let origin;
-  if (value.destination !== undefined) {
+  if (value.destination !== undefined && !inApp) {
     if (!known(value.destination, ["origin", "proofFile"])) invalid.push("destination");
     else {
       for (const key of ["origin", "proofFile"])
@@ -107,9 +120,15 @@ export function parseSetupConfig(value) {
   if (value.program !== undefined) {
     if (!known(value.program, programFields)) invalid.push("program");
     else {
-      for (const key of ["name", "slug", "category", "eligibleStripeProductIds"])
+      for (const key of [
+        "name",
+        "slug",
+        "category",
+        ...(inApp ? [] : ["eligibleStripeProductIds"]),
+      ])
         require(value.program, key, `program.${key}`);
       program = {
+        ...(inApp ? { eligibleStripeProductIds: [] } : {}),
         description: "",
         visibility: "private",
         joinPolicy: "approval",
@@ -123,6 +142,9 @@ export function parseSetupConfig(value) {
         } catch {
           invalid.push("program");
         }
+        // Apple sells the app's products: there are no Stripe ones to choose.
+        if (inApp && program.eligibleStripeProductIds?.length)
+          invalid.push("program.eligibleStripeProductIds");
       }
     }
   }
@@ -156,7 +178,7 @@ export function parseSetupConfig(value) {
   }
   if (value.participantConsent !== undefined && value.participantConsent !== "commish_hosted")
     invalid.push("participantConsent");
-  if (value.stripe !== undefined && !["connect", "later"].includes(value.stripe))
+  if (value.stripe !== undefined && !inApp && !["connect", "later"].includes(value.stripe))
     invalid.push("stripe");
   if (value.webhook !== undefined && value.webhook !== null) {
     try {
@@ -165,8 +187,10 @@ export function parseSetupConfig(value) {
       invalid.push("webhook");
     }
   }
-  if (invalid.length) return { kind: "invalid_config", fields: invalid };
-  if (missing.length) return { kind: "input_required", fields: missing };
+  if (invalid.length)
+    return { kind: "invalid_config", fields: invalid, ...(inApp ? { inApp } : {}) };
+  if (missing.length)
+    return { kind: "input_required", fields: missing, ...(inApp ? { inApp } : {}) };
   return {
     kind: "ready",
     config: structuredClone({
@@ -174,12 +198,14 @@ export function parseSetupConfig(value) {
       mode,
       ...(value.workspace ? { workspace: value.workspace } : {}),
       application: value.application,
-      destination: { origin, proofFile: value.destination.proofFile },
+      ...(inApp
+        ? { app: { address: value.app.address } }
+        : { destination: { origin, proofFile: value.destination.proofFile } }),
       program,
       terms,
       participantConsent: value.participantConsent,
-      webhook: value.webhook,
-      stripe: value.stripe,
+      webhook: value.webhook ?? null,
+      ...(inApp ? {} : { stripe: value.stripe }),
     }),
   };
 }

@@ -840,10 +840,12 @@ test("a provisioned install reports each remaining step with its evidence and ne
     },
   });
   assert.match(steps.attributed_test_conversion.next.guidance, /client_reference_id/);
-  assert.equal(
-    steps.integration_activated.next.url,
-    `https://app.commish.sh/dashboard/workspace/${workspaceId}/programs/${programId}?tab=integration`,
-  );
+  assert.deepEqual(steps.integration_activated.next, {
+    kind: "command",
+    command: `commish manage programs.mark_tested --body-file commish-tested.json${auth}`,
+    bodyFile: "commish-tested.json",
+    body: { programId },
+  });
   // Evidence and identifiers only: no bearer, key material or server text.
   const printed = JSON.stringify(result);
   for (const secret of [file.token, "k".repeat(43), "p".repeat(32), "private-fixture"])
@@ -978,10 +980,23 @@ test("a write is only suggested with a grant that can run it, and a rehearsal sa
     ],
   );
   // No command anywhere names the grant that cannot run it.
-  for (const step of ["destination_verified", "program_active", "rehearsal"])
+  for (const step of [
+    "destination_verified",
+    "program_active",
+    "rehearsal",
+    "integration_activated",
+  ])
     assert(!JSON.stringify(steps[step].next).includes(reader.path), step);
-  // Reads and browser actions are unaffected.
-  assert.equal(steps.integration_activated.next.kind, "browser");
+  assert.deepEqual(
+    [
+      steps.integration_activated.next.requiredScopes,
+      steps.integration_activated.next.followedBy.command,
+    ],
+    [
+      ["programs.write"],
+      `commish manage programs.mark_tested --body-file commish-tested.json${granted}`,
+    ],
+  );
   // LIVE: the read-only session status asks for cannot activate either.
   write(root, "commish.setup.json", { ...config, mode: "live" }, 0o644);
   for (const [name, id] of [

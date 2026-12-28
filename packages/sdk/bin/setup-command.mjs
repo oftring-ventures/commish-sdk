@@ -36,9 +36,24 @@ const codes = new Set([
   "challenge_mismatch",
   "origin_not_public",
   "verification_unavailable",
+  // An app product's own steps run through management access.
+  "app_not_found",
+  "app_address_invalid",
+  "app_store_unavailable",
+  "application_app_locked",
+  "checkout_kind_locked",
+  "revenuecat_value_changed",
+  "workspace_live_access_required",
+  "workspace_closing",
+  "scope_denied",
+  "conflict",
+  "busy",
 ]);
-const guidance = (code) =>
-  ({
+const guidance = (code, inApp) =>
+  (inApp && code === "access_denied"
+    ? "A workspace owner or admin must approve. An app is set up with the onboarding access that the approval includes."
+    : null) ??
+  {
     setup_expired: "Run the same command to authorize again and resume.",
     recent_auth_required: "Verify your authenticator again, then rerun the same command.",
     mfa_required: "Add an authenticator in Commish, then rerun the same command.",
@@ -54,7 +69,22 @@ const guidance = (code) =>
       "A workspace owner or admin must approve. To ask for setup without onboarding access, rerun with --no-onboarding.",
     service_unavailable:
       "Retry the same command; saved resources and credential material will be reused.",
-  })[code] ?? "Review the setup configuration and rerun the same command.";
+    app_not_found:
+      "The App Store has no iPhone app at app.address. Correct the address in the configuration, make sure that the app is released, then rerun the same command.",
+    app_address_invalid:
+      "Set app.address to the address of the app's App Store page, then rerun the same command.",
+    app_store_unavailable: "The App Store didn't answer. Rerun the same command in a minute.",
+    application_app_locked:
+      "A Live offer is published for the app on record. Set up a second product for the other app, in a folder of its own.",
+    checkout_kind_locked:
+      "An offer of this product is published, so how its customers pay can't change. Set up a second product for the app, in a folder of its own.",
+    revenuecat_value_changed:
+      "Someone else set the RevenueCat value a moment ago. Rerun without --new-revenuecat-value, which would stop theirs.",
+    workspace_live_access_required:
+      "Live sales rest on this, so setup can't change it. Another app needs a second product, in a folder of its own. A person makes a new RevenueCat value in the dashboard.",
+    busy: "Other work in the workspace is in the way. Rerun the same command in a minute.",
+  }[code] ??
+  "Review the setup configuration and rerun the same command.";
 // Every status the progress stream carries, in the order a run reaches them.
 // waiting repeats while a check fails; each other stage is reported once.
 export const setupProgressEvents = [
@@ -68,7 +98,17 @@ export const setupProgressEvents = [
   "waiting",
   "destination_verified",
   "stripe_connected",
+  "revenuecat_connected",
 ];
+// What a person does in RevenueCat, and where the value for it is. The value
+// itself is never printed.
+const revenueCatText = (item) =>
+  `In RevenueCat (${item.url}), open Integrations, then Webhooks, and add a webhook.\n` +
+  `Webhook URL: ${item.webhookUrl}\n` +
+  (item.authorizationHeaderFile
+    ? `Authorization header value: the line in ${item.authorizationHeaderFile}\n`
+    : "Authorization header value: this business made one before, and it is not in this folder. Use that one. If it is lost, rerun with --new-revenuecat-value, which stops the old one at once.\n") +
+  "Then send RevenueCat's test event.";
 function progressText(event) {
   if (event.status === "authorization_required")
     return (
@@ -81,12 +121,17 @@ function progressText(event) {
     return "Setup could not request onboarding access; continuing without it.";
   if (event.status === "authorized")
     return `Authorized ${event.mode.toUpperCase()} workspace ${event.workspaceId}.`;
+  if (event.status === "provisioned" && event.appKey)
+    return `Provisioned ${event.mode.toUpperCase()} application ${event.applicationId} and program ${event.programId}. App key: ${event.appKey}`;
   if (event.status === "provisioned")
     return `Provisioned ${event.mode.toUpperCase()} application ${event.applicationId} and program ${event.programId}. Credentials file: ${event.credentialsFile}`;
   if (event.status === "publish_required")
     return `Publish ${event.path} at ${event.url}. Waiting for verification.`;
   if (event.status === "destination_verified") return `Verified ${event.origin}.`;
   if (event.status === "stripe_connected") return `Stripe ${event.mode.toUpperCase()} connected.`;
+  if (event.status === "revenuecat_connected") return "RevenueCat connected.";
+  if (event.status === "browser_action_required" && event.action === "connect_revenuecat")
+    return revenueCatText(event);
   if (event.status === "browser_action_required")
     return `Connect Stripe ${event.mode.toUpperCase()} at ${event.url}.`;
   if (event.status === "browser_unavailable")
@@ -122,13 +167,19 @@ function resultText(result) {
       `Repository checks: ${result.repository.warnings.join(", ") || "no warnings"}. Adapter: ${result.repository.adapter}.\n` +
       `Missing inputs: ${result.configuration.missingInputs.map((input) => input.field).join(", ") || "none"}.\n` +
       `Invalid fields: ${result.configuration.invalidFields.join(", ") || "none"}.\n` +
+      result.configuration.alternatives
+        .map(
+          (other) =>
+            `Instead of ${other.insteadOf.join(" and ")}: ${other.field}, ${other.when}.\n`,
+        )
+        .join("") +
       `Next steps: ${result.nextSteps.join(", ")}.\nBrowser authorization and integration acceptance remain required.`
     );
   if (result.status === "help")
     return (
       "commish setup [options]\n\n" +
       setupFlags.join("\n") +
-      "\n\nReads commish.setup.json by default. Program, terms, webhook and participant consent are explicit business inputs.\nTEST is the default. --plan inspects local configuration and repository metadata without network requests or writes.\n--no-open prints browser handoffs; --wait sets a 0–600 second provisioning wait.\nTEST approval also grants onboarding access (up to one day, Test only) for commish manage and commish doctor; --no-onboarding declines it.\nWith --json, progress goes to stderr and one final receipt goes to stdout.\nProgress reports each stage once (authorized, provisioned, publish_required, browser_action_required, destination_verified, stripe_connected); waiting repeats while a check fails."
+      "\n\nReads commish.setup.json by default. Program, terms, webhook and participant consent are explicit business inputs.\nTEST is the default. --plan inspects local configuration and repository metadata without network requests or writes.\nA product whose customers pay in its iPhone app through RevenueCat has app.address, the address of its App Store page, instead of destination and stripe. It is set up in TEST and goes LIVE in the dashboard. --new-revenuecat-value replaces a value that this folder doesn't hold; the old one stops working at once.\n--no-open prints browser handoffs; --wait sets a 0–600 second provisioning wait.\nTEST approval also grants onboarding access (up to one day, Test only) for commish manage and commish doctor; --no-onboarding declines it.\nWith --json, progress goes to stderr and one final receipt goes to stdout.\nProgress reports each stage once (authorized, provisioned, publish_required, browser_action_required, destination_verified, stripe_connected, revenuecat_connected); waiting repeats while a check fails."
     );
   if (["input_required", "invalid_config"].includes(result.status))
     return `Setup ${result.status.replaceAll("_", " ")}: ${result.fields.join(", ")}.\nProvide these in commish.setup.json or explicit flags; see commish setup --help.`;
@@ -143,13 +194,22 @@ function resultText(result) {
         : "")
     );
   return (
-    `Setup ${result.status.replaceAll("_", " ")} (${result.mode.toUpperCase()}).\nWorkspace: ${result.workspaceId}\nApplication: ${result.applicationId}\nProgram: ${result.programId}\nCredentials file: ${result.credentialsFile}\n` +
+    `Setup ${result.status.replaceAll("_", " ")} (${result.mode.toUpperCase()}).\nWorkspace: ${result.workspaceId}\nApplication: ${result.applicationId}\nProgram: ${result.programId}\n` +
+    (result.app
+      ? `App: ${result.app.name} (${result.app.bundleId})\nApp key, for CommishKit in the app: ${result.app.appKey}\n`
+      : `Credentials file: ${result.credentialsFile}\n`) +
     (result.webhookFile ? `Webhook secret file: ${result.webhookFile}\n` : "") +
     (result.onboarding ? onboardingText(result.onboarding) : "") +
     (result.browserActions ?? [])
-      .map((item) => `Open in the browser (${item.action.replaceAll("_", " ")}): ${item.url}\n`)
+      .map((item) =>
+        item.action === "connect_revenuecat"
+          ? `${revenueCatText(item)}\n`
+          : `Open in the browser (${item.action.replaceAll("_", " ")}): ${item.url}\n`,
+      )
       .join("") +
-    `Remaining steps: ${result.readiness.actions.join(", ") || "complete integration acceptance"}.\nIntegration remains unverified. Rerun this command to resume.`
+    `Remaining steps: ${result.readiness.actions.join(", ") || "complete integration acceptance"}.\nIntegration remains unverified. ` +
+    (result.app ? "Run commish status for the next step, or r" : "R") +
+    "erun this command to resume."
   );
 }
 export async function runSetupCommand(
@@ -165,6 +225,7 @@ export async function runSetupCommand(
   const controller = new AbortController(),
     stop = () => controller.abort();
   const json = args.includes("--json");
+  let inApp = false;
   const finish = (result) => out(json ? JSON.stringify(result) : resultText(result));
   // once: a second signal is no longer intercepted and ends the process immediately.
   signals.once("SIGINT", stop);
@@ -188,6 +249,7 @@ export async function runSetupCommand(
       finish({ status: parsed.kind, fields: parsed.fields, integrationVerified: false });
       return 2;
     }
+    inApp = Boolean(parsed.config.app);
     const result = await execute(root, parsed.config, parsed.options, {
       signal: controller.signal,
       notify: (event) => diagnostic(json ? JSON.stringify(event) : progressText(event)),
@@ -204,7 +266,7 @@ export async function runSetupCommand(
     finish({
       status: "error",
       code,
-      guidance: guidance(code),
+      guidance: guidance(code, inApp),
       ...(onboarding ? { onboarding } : {}),
       integrationVerified: false,
     });

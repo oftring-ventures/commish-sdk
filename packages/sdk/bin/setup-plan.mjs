@@ -14,6 +14,7 @@ const business = new Set([
 ]);
 const required = {
   application: ["application.name"],
+  app: ["app.address"],
   destination: ["destination.origin", "destination.proofFile"],
   program: ["program.name", "program.slug", "program.category", "program.eligibleStripeProductIds"],
   terms: ["terms.commission", "terms.recurrence", "terms.perSaleCap", "terms.disclosureText"],
@@ -100,11 +101,17 @@ export function inspectRepository(root) {
 // Planning is entirely local. Never open progress, credentials, provider clients,
 // a browser or a network connection, and never run repository scripts.
 export function planSetup(root, parsed) {
-  const ready = parsed.kind === "ready";
+  const ready = parsed.kind === "ready",
+    inApp = ready ? Boolean(parsed.config.app) : parsed.inApp === true;
   const repository = inspectRepository(root);
+  // An app's repository has no package manifest to miss.
+  if (inApp)
+    repository.warnings = repository.warnings.filter((code) => code !== "package_manifest_missing");
   const missing =
     parsed.kind === "input_required"
-      ? [...new Set(parsed.fields.flatMap((field) => required[field] ?? [field]))]
+      ? [...new Set(parsed.fields.flatMap((field) => required[field] ?? [field]))].filter(
+          (field) => !(inApp && field === "program.eligibleStripeProductIds"),
+        )
       : [];
   return {
     status: "plan",
@@ -118,6 +125,16 @@ export function planSetup(root, parsed) {
         field,
         source: business.has(field) ? "business_decision" : "repository_or_developer",
       })),
+      // How customers pay decides which inputs there are.
+      alternatives: ["destination", "stripe"].every((field) => parsed.fields?.includes(field))
+        ? [
+            {
+              field: "app.address",
+              insteadOf: ["destination", "stripe"],
+              when: "for a product whose customers pay in its iPhone app through RevenueCat",
+            },
+          ]
+        : [],
     },
     repository,
     mode: ready ? parsed.config.mode : null,
@@ -125,6 +142,7 @@ export function planSetup(root, parsed) {
     humanActions: [
       "approve_workspace_mode_and_scopes",
       ...(ready && parsed.config.stripe === "connect" ? ["authorize_stripe_if_not_connected"] : []),
+      ...(inApp ? ["add_the_webhook_in_revenuecat"] : []),
     ],
     conditionalHumanActions: [
       "sign_up_or_sign_in",
@@ -133,22 +151,32 @@ export function planSetup(root, parsed) {
       "select_workspace_if_not_supplied",
       "confirm_business_choices",
     ],
-    nextSteps: ready
-      ? [
-          ...(!repository.packages.sdkDeclared ? ["install_sdk"] : []),
-          ...(repository.framework === "next" ? ["check_next_adapter_peer_range"] : []),
-          "run_setup_without_plan",
-          "publish_destination_proof",
-          "wire_capture_and_checkout",
-          "review_readiness",
-          "complete_attributed_test_conversion",
-        ]
-      : [
-          parsed.kind === "invalid_config"
-            ? "correct_invalid_configuration"
-            : "supply_missing_inputs",
-          "rerun_setup_plan",
-        ],
+    nextSteps:
+      ready && inApp
+        ? [
+            "run_setup_without_plan",
+            "add_the_webhook_in_revenuecat",
+            "add_commishkit_and_the_app_key_to_the_app",
+            "review_readiness",
+            "publish_the_offer_in_test",
+            "enter_the_test_code_and_buy_on_an_iphone",
+          ]
+        : ready
+          ? [
+              ...(!repository.packages.sdkDeclared ? ["install_sdk"] : []),
+              ...(repository.framework === "next" ? ["check_next_adapter_peer_range"] : []),
+              "run_setup_without_plan",
+              "publish_destination_proof",
+              "wire_capture_and_checkout",
+              "review_readiness",
+              "complete_attributed_test_conversion",
+            ]
+          : [
+              parsed.kind === "invalid_config"
+                ? "correct_invalid_configuration"
+                : "supply_missing_inputs",
+              "rerun_setup_plan",
+            ],
     verification: { integrationVerified: false, liveEligibilityVerified: false },
     integrationVerified: false,
   };

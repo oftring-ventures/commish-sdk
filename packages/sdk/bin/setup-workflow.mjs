@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { setupApp } from "./setup-app.mjs";
 import { authorizeSetup, openSetupBrowser } from "./setup-authorization.mjs";
 import { setupIntent } from "./setup-intent.mjs";
 import { proposeSetupOnboarding, storeSetupOnboarding } from "./setup-onboarding.mjs";
@@ -26,6 +27,7 @@ export async function runSetup(
     authorize = authorizeSetup,
     progress = openSetupProgress,
     provision = provisionSetup,
+    app = setupApp,
     onboarding: grants = { propose: proposeSetupOnboarding, store: storeSetupOnboarding },
     openBrowser = openSetupBrowser,
     notify = () => {},
@@ -39,10 +41,10 @@ export async function runSetup(
   const operations = [
     "workspace.read",
     "application.write",
-    "destination.write",
+    ...(config.app ? [] : ["destination.write"]),
     "program.write",
     "terms.write",
-    "credential.write",
+    ...(config.app ? [] : ["credential.write"]),
     "readiness.read",
     ...(config.webhook ? ["webhook.write"] : []),
     ...(config.stripe === "connect" ? ["stripe.connect"] : []),
@@ -58,7 +60,10 @@ export async function runSetup(
     flags = { appUrl: options.appUrl, noOpen: options.noOpen, notify, signal, openBrowser };
   // Test setup asks for onboarding access in the same approval, so the work
   // that outlasts the ten-minute session needs no second one.
-  let proposal = config.mode === "test" && options.onboarding !== false ? grants.propose() : null;
+  let proposal =
+    config.mode === "test" && options.onboarding !== false
+      ? grants.propose({ app: Boolean(config.app) })
+      : null;
   let session,
     onboarding = null;
   try {
@@ -71,7 +76,9 @@ export async function runSetup(
     } catch (error) {
       // A server without the single consent rejects the field: provision as
       // before. A request the server refuses for another reason fails again.
-      if (!proposal || error?.message !== "invalid_request" || signal?.aborted) throw error;
+      // An app is set up with that access, so without it there is no before.
+      if (!proposal || config.app || error?.message !== "invalid_request" || signal?.aborted)
+        throw error;
       proposal = null;
       notify({ status: "onboarding_unavailable" });
       authorized = await authorize(request, flags);
@@ -87,14 +94,40 @@ export async function runSetup(
           })
         : null;
     if (signal?.aborted) throw new Error("setup_interrupted");
-    const { readinessInput, ...provisioned } = await provision(
-      root,
-      config,
-      journal,
-      session,
-      authorized.receipt,
-      { signal, appUrl: options.appUrl },
-    );
+    const provisionResources = () =>
+      provision(root, config, journal, session, authorized.receipt, {
+        signal,
+        appUrl: options.appUrl,
+      });
+    if (config.app) {
+      if (!onboarding?.authorizationFile)
+        throw new Error(onboarding?.code ?? "authorization_required");
+      let readinessCheckedAt = null;
+      const result = await app(
+        root,
+        config,
+        {
+          workspaceId: authorized.receipt.workspaceId,
+          authFile: onboarding.authorizationFile,
+          progress: journal,
+          provision: async () => {
+            const provisioned = await provisionResources();
+            readinessCheckedAt = new Date(now()).toISOString();
+            return provisioned;
+          },
+          renew: options.newRevenueCatValue === true,
+          waitSeconds: options.waitSeconds,
+        },
+        { notify, now, sleep, signal },
+      );
+      return {
+        ...result,
+        onboarding,
+        readinessCheckedAt,
+        resume: "rerun_same_command",
+      };
+    }
+    const { readinessInput, ...provisioned } = await provisionResources();
     if (signal?.aborted) throw new Error("setup_interrupted");
     const result = { ...provisioned, onboarding };
     result.readinessCheckedAt = new Date(now()).toISOString();

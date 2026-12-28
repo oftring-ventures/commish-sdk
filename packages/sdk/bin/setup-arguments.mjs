@@ -10,6 +10,7 @@ const strings = [
   "workspace-name",
   "workspace-slug",
   "application-name",
+  "app-address",
   "origin",
   "proof-file",
   "program-json",
@@ -19,7 +20,15 @@ const strings = [
   "participant-consent",
   "wait",
 ];
-const booleans = ["json", "no-open", "non-interactive", "no-onboarding", "plan", "help"];
+const booleans = [
+  "json",
+  "no-open",
+  "non-interactive",
+  "no-onboarding",
+  "new-revenuecat-value",
+  "plan",
+  "help",
+];
 export const setupFlags = [
   ...strings.map((name) => `--${name} <value>`),
   ...booleans.map((name) => `--${name}`),
@@ -97,6 +106,7 @@ export function parseSetupArguments(root, args) {
     input.workspace = { kind: "new", name: v["workspace-name"], slug: v["workspace-slug"] };
   }
   if (v["application-name"] !== undefined) input.application = { name: v["application-name"] };
+  if (v["app-address"] !== undefined) input.app = { address: v["app-address"] };
   for (const [flag, field] of [
     ["origin", "origin"],
     ["proof-file", "proofFile"],
@@ -109,8 +119,17 @@ export function parseSetupArguments(root, args) {
     ["participant-consent", "participantConsent"],
   ])
     if (v[flag] !== undefined) input[field] = v[flag];
+  const configuration = parseSetupConfig(input);
+  // An app is set up with the onboarding access: without it setup would stop
+  // halfway. Only an app has a RevenueCat value.
+  const refused = [
+    ...(configuration.config?.app && v["no-onboarding"] ? ["--no-onboarding"] : []),
+    ...(configuration.config && !configuration.config.app && v["new-revenuecat-value"]
+      ? ["--new-revenuecat-value"]
+      : []),
+  ];
   return {
-    ...parseSetupConfig(input),
+    ...(refused.length ? { kind: "invalid_config", fields: refused } : configuration),
     options: {
       appUrl: endpoint.origin,
       json: v.json === true,
@@ -118,6 +137,7 @@ export function parseSetupArguments(root, args) {
       noOpen: v["no-open"] === true,
       nonInteractive: v["non-interactive"] === true,
       onboarding: v["no-onboarding"] !== true,
+      ...(v["new-revenuecat-value"] ? { newRevenueCatValue: true } : {}),
       waitSeconds: Number(wait),
     },
   };
