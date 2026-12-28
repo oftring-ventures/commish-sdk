@@ -24,6 +24,10 @@ as Pages and never overwrites a file. Where Pages is installed at that prefix
 it already forwards visitors when a partner has no page. Do not add the link route
 beside it. See the package README, "Referral links on your own domain".
 
+With `cacheComponents: true`, omit the `runtime` and `dynamic` exports from the
+capture and referral link route handlers. Check existing routes too. Rerunning
+the installer preserves older templates.
+
 Root links (`brand.com/<name>`, no prefix) are a second, separate opt-in. Only
 when the merchant asks for them: `commish-next links init --root --dry-run --json`,
 read `rootRewrite`, `routingReviewRequired`, `loadingBoundaryReviewRequired`

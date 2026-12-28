@@ -138,15 +138,17 @@ if (args[0] === "links") {
     };
     safePath(`${app}/`);
     const typed = Boolean(stat("tsconfig.json") || stat(`${app}/layout.tsx`));
-    const files = {
-      [`${app}/api/commish/attribution/route.${typed ? "ts" : "js"}`]: `import { createAttributionHandler } from "@commish/next";
+    // Next 16 uses Node by default. Cache Components rejects an explicit runtime.
+    const capturePath = `${app}/api/commish/attribution/route.${typed ? "ts" : "js"}`;
+    const capture = (settings = "") => `import { createAttributionHandler } from "@commish/next";
 
-export const runtime = "nodejs";
-export const POST = createAttributionHandler({
+${settings}export const POST = createAttributionHandler({
   apiUrl: process.env.COMMISH_API_URL,
   secretKey: process.env.COMMISH_SECRET_KEY,
 });
-`,
+`;
+    const files = {
+      [capturePath]: capture(),
       [`${app}/commish-provider.${typed ? "tsx" : "jsx"}`]: `import { CommishProvider } from "@commish/next/react";
 ${typed ? 'import type { ReactNode } from "react";\n' : ""}
 export default function CommishRootProvider({ children }${typed ? ": { children: ReactNode }" : ""}) {
@@ -177,13 +179,14 @@ export default function CommishRootProvider({ children }${typed ? ": { children:
             `Conflicting file extension for ${path}; integrate using the Next setup guide.`,
           );
       const entry = stat(path);
+      const current = entry?.isFile() ? readFileSync(path, "utf8") : null;
+      // A repeat install must also recognize the exact previous template.
+      const unchanged =
+        current === content ||
+        (path === capturePath && current === capture('export const runtime = "nodejs";\n'));
       return {
         path,
-        status: !entry
-          ? "create"
-          : entry.isFile() && readFileSync(path, "utf8") === content
-            ? "unchanged"
-            : "conflict",
+        status: !entry ? "create" : unchanged ? "unchanged" : "conflict",
       };
     });
     const conflicts = plan.filter(({ status }) => status === "conflict");
