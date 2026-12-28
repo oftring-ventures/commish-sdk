@@ -4,7 +4,7 @@ import { addHelp, runAddCommand } from "./add-command.mjs";
 import { apiHelp, resourceGroups, runApiCommand } from "./api-command.mjs";
 import { authHelp, runAuthCommand } from "./auth-command.mjs";
 import { doctorHelp, runDoctorCommand } from "./doctor-command.mjs";
-import { runInitCommand, sdkGuide } from "./init-command.mjs";
+import { appGuide, runInitCommand, sdkGuide } from "./init-command.mjs";
 import { keysHelp, runKeysCommand } from "./keys-command.mjs";
 import { managementHelp, runManagementCommand } from "./management-command.mjs";
 import { passHelp, runPassCommand } from "./pass-command.mjs";
@@ -38,6 +38,12 @@ const setupGuide = {
     "webhook",
     "stripe",
   ],
+  // Customers who pay in the product's iPhone app, through RevenueCat.
+  iphoneApp: {
+    configurationField: "app.address",
+    insteadOf: ["destination", "program.eligibleStripeProductIds", "stripe"],
+    guideUrl: appGuide,
+  },
   workflow: [
     "inspect_repository_and_run_plan",
     "ask_for_missing_business_choices_together_and_write_non_secret_configuration",

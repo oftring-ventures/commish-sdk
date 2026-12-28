@@ -271,7 +271,7 @@ workspace requires current owner/admin permission. Each retry binds to the saved
 workspace; it never silently switches to another one.
 
 Use `--config path.json` for another repository-relative configuration file.
-Explicit flags override its values: `--application-name`, `--origin`,
+Explicit flags override its values: `--application-name`, `--app-address`, `--origin`,
 `--proof-file`, `--program-json`, `--terms-json`, `--webhook-json`, `--stripe` and
 `--participant-consent`. Run `commish setup --help` for all flags. No terminal
 prompts are required. Missing choices return `input_required` before network
@@ -329,7 +329,8 @@ grant for the work that outlasts the setup session's ten minutes. The receipt
 reports it as `onboarding`, with a private `authorizationFile`, the granted
 scopes and its expiry. It lasts up to one day, works in Test only, cannot send
 invitations or change credentials, and is shown to the approver on the same
-consent page. Use it instead of asking for another approval:
+consent page. For [an iPhone app](#an-iphone-app-that-sells-through-revenuecat) it
+can change credentials too. Use it instead of asking for another approval:
 
 ```sh
 commish manage destinations.verify --body-file verify.json \
@@ -351,6 +352,78 @@ Existing differing files, symlinks, tracked private state and changed setup
 configuration fail safely. Preserve the original state when resolving a conflict;
 do not delete it to force a retry. Later changes to program economics use the
 existing Commish program-management and terms workflow.
+
+### An iPhone app that sells through RevenueCat
+
+A product whose customers pay in its iPhone app needs no website, no Stripe
+products and no server code. The app shows a field for a partner's code, and
+RevenueCat reports the purchases. Give the address of the app's App Store page
+instead of `destination` and `stripe`:
+
+```json
+{
+  "version": 1,
+  "workspace": { "kind": "new", "name": "Fernway", "slug": "fernway" },
+  "application": { "name": "Fernway" },
+  "app": { "address": "https://apps.apple.com/us/app/YOUR-APP/id0000000000" },
+  "program": { "name": "Fernway Plus", "slug": "fernway-plus", "category": "Education" },
+  "terms": {
+    "commission": { "type": "percentage", "basisPoints": 2000 },
+    "recurrence": { "kind": "fixed_months", "months": 12 },
+    "perSaleCap": null,
+    "disclosureText": "I earn a commission when you subscribe with my code."
+  },
+  "participantConsent": "commish_hosted"
+}
+```
+
+The app must be in the App Store already. `webhook` is optional here. One
+product has one way to pay, so a business that sells on its website and in its
+app sets the app up as a second product, with its own configuration in a folder
+of its own. Setup works in TEST; the app goes LIVE in the Commish dashboard, once
+its test has passed.
+
+Run the same `commish setup` command. After the approval it puts the app on
+record, makes its app key, and waits for one step in RevenueCat, which a person
+does. The `browser_action_required` event names all of it:
+
+- `webhookUrl`: the address for a new webhook, under Integrations, then Webhooks.
+- `authorizationHeaderFile`: the private file whose one line goes into the
+  webhook's authorization header value. The value is never printed. Commish gets
+  only its hash.
+
+Then send RevenueCat's test event. Setup reports `revenuecat_connected` and the
+receipt says `configured`. The receipt holds `app.appKey`, which is no secret: it
+ships inside the app. An app gets no secret key and no `credentials.env`.
+
+One connection serves every product of the business. If somebody made its value
+elsewhere, setup leaves that value alone and says so: use the value you have. If
+it is lost, `--new-revenuecat-value` makes another. The old one stops at once, and
+RevenueCat repeats a refused delivery for about an hour only, so put the new one
+in right away.
+
+The value's file is `.commish/revenuecat/<workspaceId>-<number>.txt`. The
+approval includes one more permission than for a website, `credentials.write`.
+Setup needs it for the app key and that value. It would also allow the
+workspace's Test secret keys to be made, rotated and revoked, so revoke the grant
+when you are done: `commish auth revoke --auth-file <path> --mode test`. Without
+onboarding access an app can't be set up, so `--no-onboarding` is refused.
+
+Then, in this order:
+
+1. Add [CommishKit](https://github.com/oftring-ventures/commish-swift) to the app.
+   Its guide for coding agents covers the app key, the customer ID and the field
+   for the code.
+2. Run `commish status --json` and follow `next`: publish the offer in TEST, and
+   get the owner's test code with `commish test rehearsal`.
+3. A person enters that code in the app on an iPhone or iPad and buys in Apple's
+   sandbox. A simulator can't finish the test. The app needs the bundle ID of the
+   app in the App Store.
+4. `commish status` then names `commish manage programs.mark_tested`, which
+   records the test.
+
+RevenueCat reports these purchases, refunds and renewals. Don't report them from
+your server as well.
 
 ## Invite, activate and diagnose
 
@@ -545,6 +618,11 @@ customer account. These calls use an application-scoped secret key from your
 server. Commish trusts what your server reports, as for every sale that does not
 come through Stripe. `@commish/next` ships the full walkthrough, including the
 store-specific steps, as `guides/account-purchases.md`.
+
+If customers pay in your iPhone app and you use RevenueCat, you need none of
+this: [set the app up](#an-iphone-app-that-sells-through-revenuecat), and
+RevenueCat reports its purchases. Choose one of the two for a product. A purchase
+reported both ways would be counted twice.
 
 ```ts
 // The buyer verified an account on your site while holding a captured referral.
@@ -1296,8 +1374,13 @@ Every command below takes `--mode live --auth-file .commish/management/REQUEST/a
 
 `manage schema partner_imports.send` prints the exact fields, and so for every operation.
 Nobody is emailed twice, so `send` and `remind` can be repeated as they were when an
-answer is lost. A list from a file can be brought, and isn't sent yet
-(`partner_import_file_held`).
+answer is lost.
+
+A list can also come from a file of people who are already the business's partners in
+another tool: `manage schema partner_imports.create` prints what a row holds. Sending it
+confirms that they are. Such lists go out at up to `dailyLimit` people in any 24 hours, and
+the rest follow by themselves. As long as `send` answers `partner_import_file_held`, Commish
+doesn't send lists from files yet.
 
 A refused file fails before any request with `code: "invalid_body_file"` and a
 fixed `reason` and `guidance`; the path and the file's contents are never echoed:
@@ -1366,6 +1449,24 @@ commish status --json
 | `attributed_test_conversion` | A Test purchase met every activation gate and produced an attributed conversion and a commission. | Diagnostics |
 | `webhook_delivery` | A related webhook was delivered; `not_applicable` without an enabled endpoint. | Diagnostics |
 | `integration_activated` | The Test integration was activated (`testActivatedAt`, reprinted as an ISO 8601 instant). | Diagnostics |
+
+For [an iPhone app](#an-iphone-app-that-sells-through-revenuecat) these take the
+place of `destination_verified`, `stripe_connected`, `eligible_products` and
+`attributed_test_conversion`:
+
+| Step | Met when | Read from |
+| --- | --- | --- |
+| `app_on_record` | The app's App Store page is on record (`app_listing`). | Diagnostics |
+| `app_key` | The app has a key (`app_key`). | Diagnostics |
+| `revenuecat_connected` | RevenueCat reaches Commish with the value in use (`revenuecat_connected`). | Diagnostics |
+| `app_test_purchase` | The owner's test code came from the app on an iPhone, and that customer bought in Apple's sandbox. A free trial counts. | Diagnostics |
+
+`resources_provisioned` rests on the app's record instead of a credential.
+`rehearsal` is met for an app once the owner has a test code. `webhook_delivery`
+comes last, because a free trial passes the test before there is a sale to
+deliver. While RevenueCat is
+not connected, `next` names the webhook's address and the file with its value,
+which takes one more read, `revenuecat.get`.
 
 Each step is `met`, `unmet`, `not_applicable` or `unknown`. `unknown` always
 carries a `reason`, and is never a guess:
