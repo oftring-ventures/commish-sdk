@@ -145,6 +145,7 @@ test("an app stands in for the website and Stripe, in Test alone", () => {
       { program: { ...input.program, eligibleStripeProductIds: ["prod_x"] } },
       "program.eligibleStripeProductIds",
     ],
+    [{ program: { ...input.program, eligibleStripeProductIds: null } }, "program"],
   ])
     assert.deepEqual(parseSetupConfig({ ...input, ...change }), {
       kind: "invalid_config",

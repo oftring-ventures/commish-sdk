@@ -143,7 +143,7 @@ export function parseSetupConfig(value) {
           invalid.push("program");
         }
         // Apple sells the app's products: there are no Stripe ones to choose.
-        if (inApp && program.eligibleStripeProductIds.length)
+        if (inApp && program.eligibleStripeProductIds?.length)
           invalid.push("program.eligibleStripeProductIds");
       }
     }
