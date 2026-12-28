@@ -131,6 +131,111 @@
       },
       "response": "application/json"
     },
+    "applications.set_checkout": {
+      "method": "POST",
+      "path": "/api/management/v1/applications.set_checkout",
+      "scope": "destinations.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "applicationId": {
+            "type": "string",
+            "pattern": "^app_[A-Za-z0-9_-]{12,}$"
+          },
+          "checkoutKind": {
+            "type": "string",
+            "enum": ["code", "payment_links", "app"]
+          }
+        },
+        "required": ["applicationId", "checkoutKind"],
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "applications.set_app": {
+      "method": "POST",
+      "path": "/api/management/v1/applications.set_app",
+      "scope": "destinations.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "applicationId": {
+            "type": "string",
+            "pattern": "^app_[A-Za-z0-9_-]{12,}$"
+          }
+        },
+        "required": ["address", "applicationId"],
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "app_keys.create": {
+      "method": "POST",
+      "path": "/api/management/v1/app_keys.create",
+      "scope": "credentials.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "applicationId": {
+            "type": "string",
+            "pattern": "^app_[A-Za-z0-9_-]{12,}$"
+          }
+        },
+        "required": ["applicationId"],
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "revenuecat.get": {
+      "method": "GET",
+      "path": "/api/management/v1/revenuecat.get",
+      "scope": "credentials.read",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "revenuecat.set_value": {
+      "method": "POST",
+      "path": "/api/management/v1/revenuecat.set_value",
+      "scope": "credentials.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valueHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": ["replaces", "valueHash"],
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
     "products.list": {
       "method": "GET",
       "path": "/api/management/v1/products.list",
@@ -244,6 +349,24 @@
           "handle": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9_-]{2,39}$"
+          }
+        },
+        "required": ["programId"],
+        "additionalProperties": false
+      },
+      "response": "application/json"
+    },
+    "programs.mark_tested": {
+      "method": "POST",
+      "path": "/api/management/v1/programs.mark_tested",
+      "scope": "programs.write",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "programId": {
+            "type": "string",
+            "pattern": "^prg_[A-Za-z0-9_-]{12,}$"
           }
         },
         "required": ["programId"],

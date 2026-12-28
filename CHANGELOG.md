@@ -12,6 +12,9 @@ together with one version. The format follows [Keep a Changelog](https://keepach
   credit the partner who holds it.
 - `commish manage partner_imports.create`, `get`, `choose`, `send`, `list`, `remind` and
   `discard` bring a business's affiliates over from Lemon Squeezy and invite them, in Live.
+- Six operations in `commish manage`: `applications.set_checkout`, `applications.set_app`,
+  `app_keys.create`, `revenuecat.get`, `revenuecat.set_value` and `programs.mark_tested`,
+  which records a test that passed, for a website too.
 
 ## 0.12.0 - 2026-12-25
 
