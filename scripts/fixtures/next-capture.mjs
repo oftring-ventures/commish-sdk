@@ -104,6 +104,32 @@ export async function captureRequestProbe(runApp) {
       assert.deepEqual(await malformed.json(), error);
       assert.equal(malformed.headers.get("set-cookie"), null);
       assert.equal(requests.at(-1).body, "{invalid");
+      // A link from before the business moved here, whose code no partner earns from.
+      const old = JSON.stringify({
+        code: "1042",
+        origin: "https://brand.example",
+        applicationId: "app_consumer",
+      });
+      reply = { status: 404, body: JSON.stringify({ error: { code: "not_found" } }) };
+      const nobody = await send({ cookie: "commish_attribution=atr_consumer_previous1" }, old);
+      assert.equal(nobody.status, 200);
+      assert.deepEqual(await nobody.json(), { data: { captured: false } });
+      assert.equal(nobody.headers.get("set-cookie"), null);
+      assert.deepEqual(JSON.parse(requests.at(-1).body), {
+        ...JSON.parse(old),
+        previousAttributionId: "atr_consumer_previous1",
+      });
+      const unknown = await send();
+      assert.equal(unknown.status, 404);
+      await unknown.text();
+      reply = { status: 404, body: "<h1>Not found</h1>" };
+      const misconfigured = await send({}, old);
+      assert.equal(misconfigured.status, 404);
+      assert.equal((await misconfigured.json()).error.code, "attribution_capture_failed");
+      reply = { status: 200, body: JSON.stringify(payload) };
+      const kept = await send({}, old);
+      assert.deepEqual(await kept.json(), { data: { captured: true, expiresAt: expiry } });
+      assert(kept.headers.get("set-cookie").includes(`commish_attribution=${token}`));
       for (const [status, value, expected, code] of [
         [503, "unavailable", 503, "attribution_capture_failed"],
         ...[
