@@ -3,7 +3,7 @@
 Notable changes to `@commish/sdk`, `@commish/next`, and `commish`, which release
 together with one version. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.13.0 - 2026-12-28
 
 ### Added
 
@@ -22,6 +22,17 @@ together with one version. The format follows [Keep a Changelog](https://keepach
 - Six operations in `commish manage`: `applications.set_checkout`, `applications.set_app`,
   `app_keys.create`, `revenuecat.get`, `revenuecat.set_value` and `programs.mark_tested`,
   which records a test that passed, for a website too.
+
+### Changed
+
+- The SDK, Next adapter and `commish` launcher release together at 0.13.0.
+  The launcher pins `@commish/sdk@0.13.0`; Next accepts `@commish/sdk@~0.13.0`.
+
+### Fixed
+
+- `commish-next init` and `commish-next links init` write routes that build with
+  `cacheComponents: true`. Before you turn it on in an app set up with an earlier version,
+  remove the `runtime` and `dynamic` exports from those two routes.
 
 ## 0.12.0 - 2026-12-25
 
