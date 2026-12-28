@@ -84,6 +84,9 @@ export function protectPrivateState(root) {
     fail("setup_state_not_ignored");
 }
 const schemas = {
+  // Recorded last for a product whose customers pay in its app: its app and the
+  // app's key are in place.
+  app: (v) => keys(v, ["id"]) && id(v.id, "app"),
   credential: (v) => keys(v, ["id"]) && id(v.id, "key"),
   workspace: (v) => keys(v, ["id"]) && id(v.id, "wrk"),
   application: (v) => keys(v, ["id"]) && id(v.id, "app"),
