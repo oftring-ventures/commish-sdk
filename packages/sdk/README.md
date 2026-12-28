@@ -1374,8 +1374,13 @@ Every command below takes `--mode live --auth-file .commish/management/REQUEST/a
 
 `manage schema partner_imports.send` prints the exact fields, and so for every operation.
 Nobody is emailed twice, so `send` and `remind` can be repeated as they were when an
-answer is lost. A list from a file can be brought, and isn't sent yet
-(`partner_import_file_held`).
+answer is lost.
+
+A list can also come from a file of people who are already the business's partners in
+another tool: `manage schema partner_imports.create` prints what a row holds. Sending it
+confirms that they are. Such lists go out at up to `dailyLimit` people in any 24 hours, and
+the rest follow by themselves. As long as `send` answers `partner_import_file_held`, Commish
+doesn't send lists from files yet.
 
 A refused file fails before any request with `code: "invalid_body_file"` and a
 fixed `reason` and `guidance`; the path and the file's contents are never echoed:
