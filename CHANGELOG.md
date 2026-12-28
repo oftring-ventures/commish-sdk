@@ -10,6 +10,8 @@ together with one version. The format follows [Keep a Changelog](https://keepach
 - Old partner links keep working after a business imports its partners from Lemon Squeezy.
   `captureReferral` and `CommishProvider` read the code in `?aff=1042` with a Live key and
   credit the partner who holds it.
+- `commish manage partner_imports.create`, `get`, `choose`, `send`, `list`, `remind` and
+  `discard` bring a business's affiliates over from Lemon Squeezy and invite them, in Live.
 
 ## 0.12.0 - 2026-12-25
 

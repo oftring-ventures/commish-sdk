@@ -16,7 +16,7 @@ import management from "../packages/sdk/bin/management-catalog.json" with { type
 
 test("management discovery retains its separate authority and fixed operations", () => {
   assert.equal(management.protocol, "commish-management-v1");
-  assert.equal(Object.keys(management.operations).length, 34);
+  assert.equal(Object.keys(management.operations).length, 41);
   // The snapshot covers the workspace realm, every operation of it the server lists.
   assert.deepEqual(management.operations["destinations.set_primary"], {
     method: "POST",
