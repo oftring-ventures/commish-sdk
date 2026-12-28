@@ -23,7 +23,9 @@ export const setupOnboardingScopes = [
   "credentials.read",
 ];
 // An app's key and the value RevenueCat sends are made with this access too, so
-// a product that sells in an app asks for one scope more, and only it does.
+// a product that sells in an app asks for one scope more, and only it does. No
+// narrower scope exists for them. Like all of this access it works in Test
+// alone, ends within a day, and is named on the page where the owner approves.
 export const setupAppOnboardingScopes = [...setupOnboardingScopes, "credentials.write"];
 
 // Setup asks for onboarding access in the same approval. The bearer stays in
