@@ -273,6 +273,62 @@ test("trying again after an outage doesn't undo a newer link in another tab", as
   assert.equal(requests.length, 2);
 });
 
+test("a Commish link kept while an old code is still being sent stays", async () => {
+  // A browser drops the late answer, and the cookie in it, once the request is given up.
+  const lateFor = { signal: undefined };
+  const hold = async () => {
+    globalThis.fetch = (url, init) => {
+      requests.push({ url, headers: new Headers(init.headers), body: JSON.parse(init.body) });
+      if ("token" in JSON.parse(init.body)) return Promise.resolve(reply());
+      lateFor.signal = init.signal;
+      return new Promise((_resolve, reject) =>
+        init.signal.addEventListener("abort", () => reject(init.signal.reason)),
+      );
+    };
+    return open("https://brand.example/?aff=1042");
+  };
+  const kept = () => JSON.parse(storage.get("commish_old_code") ?? "null");
+
+  // On the same page, reached without loading it again.
+  let capture = await hold();
+  let old = capture();
+  window.location.href = "https://brand.example/?commish_ref=token.signature";
+  assert.equal(await capture(), true);
+  assert.equal(await old, false);
+  assert.equal(lateFor.signal.aborted, true);
+  assert.deepEqual([kept().code, kept().commishLink], [null, true]);
+  window.location.href = "https://brand.example/?aff=1042";
+  assert.equal(await capture(), false);
+  assert.equal(requests.length, 2);
+
+  // In another tab. An old link opened there, or another product's Commish link, ends nothing.
+  const listeners = new Set();
+  globalThis.addEventListener = (type, listener) => type === "storage" && listeners.add(listener);
+  try {
+    storage.clear();
+    capture = await hold();
+    old = capture();
+    void capture();
+    assert.equal(listeners.size, 1);
+    const elsewhere = (key, value) => {
+      for (const listener of listeners) listener({ key, newValue: value });
+    };
+    const link = { applicationId: options.applicationId, code: null, commishLink: true };
+    elsewhere("other", JSON.stringify(link));
+    elsewhere("commish_old_code", null);
+    elsewhere("commish_old_code", "{");
+    elsewhere("commish_old_code", JSON.stringify({ ...link, commishLink: undefined, code: "77" }));
+    elsewhere("commish_old_code", JSON.stringify({ ...link, applicationId: "app_other" }));
+    assert.equal(lateFor.signal.aborted, false);
+    elsewhere("commish_old_code", JSON.stringify(link));
+    assert.equal(lateFor.signal.aborted, true);
+    assert.equal(await old, false);
+    assert.equal(storage.size, 0);
+  } finally {
+    delete globalThis.addEventListener;
+  }
+});
+
 test("old codes count in Live, on a secure website, when they are codes", async () => {
   assert.equal(
     await (await open("https://brand.example/?aff=1042"))({

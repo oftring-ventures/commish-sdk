@@ -11,6 +11,8 @@ const HOUR = 3_600_000;
 /** The longest an old link's code keeps a caller waiting, as with a click on Buy. */
 const WAIT = 2_500;
 const oldCodeCaptureIds = new Map<string, string>();
+/** Old codes that are still being sent, with the application they are for. */
+const sending = new Map<AbortController, string>();
 let fallbackCaptureId: string | undefined;
 
 function createCaptureId(): string {
@@ -57,11 +59,14 @@ function lastVisit(applicationId: string): Visit | null {
   }
 }
 
-function rememberVisit(applicationId: string, code: string | null, expiresAt: unknown): void {
+function rememberVisit(
+  applicationId: string,
+  visit: { code: string | null; expiresAt: unknown; commishLink?: true },
+): void {
   try {
     window.localStorage.setItem(
       OLD_CODE_STORAGE_KEY,
-      JSON.stringify({ applicationId, code, at: Date.now(), expiresAt }),
+      JSON.stringify({ applicationId, at: Date.now(), ...visit }),
     );
   } catch {
     // Storage is off: the next page with the code is another visit.
@@ -77,6 +82,22 @@ async function answerIn(
       ?.data;
   } catch {
     return undefined;
+  }
+}
+
+/** A Commish link was kept: the late answer to an old code must not undo it. */
+function stopSending(applicationId: string): void {
+  for (const [request, sentFor] of sending) if (sentFor === applicationId) request.abort();
+}
+
+/** The same, when the link was opened in another tab. */
+function onStorage({ key, newValue }: StorageEvent): void {
+  if (key !== OLD_CODE_STORAGE_KEY) return;
+  try {
+    const visit = JSON.parse(newValue ?? "null");
+    if (visit?.commishLink) stopSending(visit.applicationId);
+  } catch {
+    // Not something this code wrote.
   }
 }
 
@@ -117,7 +138,8 @@ function isSameVisit(code: string, last: Visit, url: URL): boolean {
 
 /**
  * Sends the visit once for this page. `null` when Commish couldn't be asked, so a later call
- * tries again; `false` when no partner earns from the code, which is asked once.
+ * tries again; `false` when no partner earns from the code or a Commish link was kept
+ * meanwhile, which is asked once.
  */
 async function captureOldCode(
   target: URL,
@@ -127,9 +149,13 @@ async function captureOldCode(
 ): Promise<boolean | null> {
   const captureId = oldCodeCaptureIds.get(requestKey) ?? createCaptureId();
   oldCodeCaptureIds.set(requestKey, captureId);
+  const request = new AbortController();
+  sending.set(request, options.applicationId);
+  globalThis.addEventListener?.("storage", onStorage);
   try {
     const response = await fetch(target.href, {
       method: "POST",
+      signal: request.signal,
       redirect: "error",
       credentials: "same-origin",
       headers: {
@@ -142,11 +168,13 @@ async function captureOldCode(
     if (response.status === 429 || response.status > 499) return null;
     if (!response.ok) return false;
     const answer = await answerIn(response);
-    if (answer?.captured === false) return false;
-    rememberVisit(options.applicationId, code, answer?.expiresAt);
+    if (answer?.captured === false || request.signal.aborted) return false;
+    rememberVisit(options.applicationId, { code, expiresAt: answer?.expiresAt });
     return true;
   } catch {
-    return null;
+    return request.signal.aborted ? false : null;
+  } finally {
+    sending.delete(request);
   }
 }
 
@@ -213,13 +241,17 @@ export function captureReferral(options: CommishBrowserOptions): Promise<boolean
   })
     .then(async (response) => {
       if (!response.ok) return false;
+      stopSending(options.applicationId);
       const currentUrl = new URL(window.location.href);
       if (currentUrl.searchParams.get("commish_ref") === token) {
         currentUrl.searchParams.delete("commish_ref");
         window.history.replaceState(window.history.state, "", currentUrl);
       }
       // This visit is the newest: an old code still in an address must not undo it.
-      if (live) rememberVisit(options.applicationId, code, (await answerIn(response))?.expiresAt);
+      if (live) {
+        const expiresAt = (await answerIn(response))?.expiresAt;
+        rememberVisit(options.applicationId, { code, expiresAt, commishLink: true });
+      }
       return true;
     })
     .catch(() => false);
