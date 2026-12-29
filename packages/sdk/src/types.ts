@@ -199,8 +199,7 @@ export type WebhookDeliveryListOptions = PageOptions & {
   status?: WebhookDeliveryStatus;
 };
 export type CommissionTerms =
-  | { type: "percentage"; basisPoints: number }
-  | { type: "fixed"; amount: number; currency: "usd" };
+  { type: "percentage"; basisPoints: number } | { type: "fixed"; amount: number; currency: "usd" };
 export type ProgramTerm = {
   programId: string;
   version: number;
