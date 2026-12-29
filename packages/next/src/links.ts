@@ -10,8 +10,7 @@ export type ReferralLinkRouteOptions = {
   onError?: (error: unknown, context: { handle: string }) => void;
 };
 export type ReferralLinkRouteSource =
-  | ReferralLinkRouteOptions
-  | (() => ReferralLinkRouteOptions | Promise<ReferralLinkRouteOptions>);
+  ReferralLinkRouteOptions | (() => ReferralLinkRouteOptions | Promise<ReferralLinkRouteOptions>);
 
 /**
  * `export const GET = createReferralLinkRoute(...)` in `app/c/[creator]/route.ts`.

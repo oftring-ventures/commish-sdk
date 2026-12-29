@@ -19,8 +19,7 @@ export type CreatorPageOptions = {
   buyerPromotions?: boolean;
 };
 export type PageOptionsSource =
-  | CreatorPageOptions
-  | (() => CreatorPageOptions | Promise<CreatorPageOptions>);
+  CreatorPageOptions | (() => CreatorPageOptions | Promise<CreatorPageOptions>);
 
 export async function resolveCreatorPage(
   options: CreatorPageOptions,
